@@ -34,6 +34,14 @@ pub struct AgentProfile {
     pub avatar_gradient: String,
 }
 
+/// Alcance del listado de espacios (segmented control "Todo / Local / Nube").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SidebarScope {
+    All,
+    Local,
+    Cloud,
+}
+
 // ============================================================================
 // 2. MAIN SIDEBAR COMPONENT
 // ============================================================================
@@ -59,6 +67,7 @@ pub fn Sidebar(props: SidebarProps) -> Element {
 
     // Filter & Search
     let mut search_query = use_signal(String::new);
+    let mut scope_filter = use_signal(|| SidebarScope::All);
 
     // Active Agent State
     let agents = use_signal(|| vec![
@@ -242,58 +251,92 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                         }
                     }
 
-                    // Navigation Button: "Panel de control"
-                    {
-                        let is_dash = active_view.map(|av| *av.read() == ActiveView::Dashboard).unwrap_or(false);
-                        rsx! {
-                            button {
-                                class: if is_dash { "sidebar-btn-nav active" } else { "sidebar-btn-nav" },
-                                onclick: move |_| {
-                                    if let Some(mut s) = is_settings_open {
-                                        s.0.set(false);
-                                    }
-                                    if let Some(mut av) = active_view {
-                                        av.set(ActiveView::Dashboard);
-                                    }
-                                },
-                                svg {
-                                    class: "w-4 h-4 text-indigo-400 flex-none",
-                                    view_box: "0 0 24 24",
-                                    fill: "none",
-                                    stroke: "currentColor",
-                                    stroke_width: "2",
-                                    stroke_linecap: "round",
-                                    stroke_linejoin: "round",
-                                    rect { x: "3", y: "3", width: "7", height: "7", rx: "1" }
-                                    rect { x: "14", y: "3", width: "7", height: "7", rx: "1" }
-                                    rect { x: "14", y: "14", width: "7", height: "7", rx: "1" }
-                                    rect { x: "3", y: "14", width: "7", height: "7", rx: "1" }
-                                }
-                                span { "Panel de control" }
+                    // Primary action: "Nueva conversación" (Claude-style quiet CTA)
+                    button {
+                        class: "sb-new-chat group",
+                        title: "Nueva conversación",
+                        onclick: move |_| {
+                            if let Some(mut s) = is_settings_open {
+                                s.0.set(false);
+                            }
+                            if let Some(mut av) = active_view {
+                                av.set(ActiveView::Chat);
+                            }
+                            if let Some(ref handler) = props.on_new_chat {
+                                handler.call(());
+                            }
+                        },
+                        span {
+                            class: "sb-new-chat-icon",
+                            svg {
+                                class: "w-3 h-3 transition-transform group-hover:rotate-90",
+                                view_box: "0 0 24 24",
+                                fill: "none",
+                                stroke: "currentColor",
+                                stroke_width: "2.75",
+                                stroke_linecap: "round",
+                                stroke_linejoin: "round",
+                                path { d: "M12 5v14M5 12h14" }
                             }
                         }
+                        span { class: "sb-new-chat-label", "Nueva conversación" }
                     }
 
-                    // Navigation Button: "Proyectos & CLI"
+                    // VERTICAL BUTTON GROUP: primary navigation
                     {
-                        let is_projects_view = active_view.map(|av| *av.read() == ActiveView::Projects).unwrap_or(false);
+                        let current_view = active_view.map(|av| av.read().clone());
+                        let is_dash = current_view == Some(ActiveView::Dashboard);
+                        let is_projects_view = current_view == Some(ActiveView::Projects);
+                        let is_vault_view = current_view == Some(ActiveView::Vault);
                         let linked_count = crate::kyo_cli::list_registered_roots().len();
+                        let local_v_count = crate::vault::load_local_vault_records().len();
                         rsx! {
-                            button {
-                                class: if is_projects_view { "sidebar-btn-nav active justify-between" } else { "sidebar-btn-nav justify-between" },
-                                title: "Vincular proyectos, gestionar tokens y herramientas MCP (kyo-cli)",
-                                onclick: move |_| {
-                                    if let Some(mut s) = is_settings_open {
-                                        s.0.set(false);
-                                    }
-                                    if let Some(mut av) = active_view {
-                                        av.set(ActiveView::Projects);
-                                    }
-                                },
-                                div {
-                                    class: "flex items-center gap-2.5",
+                            div {
+                                class: "sb-vgroup",
+                                role: "group",
+                                aria_label: "Navegación principal",
+
+                                button {
+                                    class: if is_dash { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
+                                    aria_current: if is_dash { "page" } else { "false" },
+                                    onclick: move |_| {
+                                        if let Some(mut s) = is_settings_open {
+                                            s.0.set(false);
+                                        }
+                                        if let Some(mut av) = active_view {
+                                            av.set(ActiveView::Dashboard);
+                                        }
+                                    },
                                     svg {
-                                        class: "w-4 h-4 text-emerald-400 flex-none",
+                                        class: "sb-vgroup-icon",
+                                        view_box: "0 0 24 24",
+                                        fill: "none",
+                                        stroke: "currentColor",
+                                        stroke_width: "2",
+                                        stroke_linecap: "round",
+                                        stroke_linejoin: "round",
+                                        rect { x: "3", y: "3", width: "7", height: "7", rx: "1" }
+                                        rect { x: "14", y: "3", width: "7", height: "7", rx: "1" }
+                                        rect { x: "14", y: "14", width: "7", height: "7", rx: "1" }
+                                        rect { x: "3", y: "14", width: "7", height: "7", rx: "1" }
+                                    }
+                                    span { class: "sb-vgroup-label", "Panel de control" }
+                                }
+
+                                button {
+                                    class: if is_projects_view { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
+                                    aria_current: if is_projects_view { "page" } else { "false" },
+                                    title: "Vincular proyectos, gestionar tokens y herramientas MCP (kyo-cli)",
+                                    onclick: move |_| {
+                                        if let Some(mut s) = is_settings_open {
+                                            s.0.set(false);
+                                        }
+                                        if let Some(mut av) = active_view {
+                                            av.set(ActiveView::Projects);
+                                        }
+                                    },
+                                    svg {
+                                        class: "sb-vgroup-icon",
                                         view_box: "0 0 24 24",
                                         fill: "none",
                                         stroke: "currentColor",
@@ -303,99 +346,57 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                                         polyline { points: "4 17 10 11 4 5" }
                                         line { x1: "12", y1: "19", x2: "20", y2: "19" }
                                     }
-                                    span { "Proyectos & CLI" }
-                                }
-                                if linked_count > 0 {
-                                    span {
-                                        class: "text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30",
-                                        "{linked_count}"
+                                    span { class: "sb-vgroup-label", "Proyectos & CLI" }
+                                    if linked_count > 0 {
+                                        span { class: "sb-count", "{linked_count}" }
                                     }
+                                }
+
+                                button {
+                                    class: if is_vault_view { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
+                                    aria_current: if is_vault_view { "page" } else { "false" },
+                                    title: "Explorar archivos y carpetas de tus bóvedas locales y en la nube",
+                                    onclick: move |_| {
+                                        if let Some(mut s) = is_settings_open {
+                                            s.0.set(false);
+                                        }
+                                        if let Some(mut av) = active_view {
+                                            av.set(ActiveView::Vault);
+                                        }
+                                    },
+                                    Icon { d: ICON_VAULT, class: "sb-vgroup-icon" }
+                                    span { class: "sb-vgroup-label", "Bóveda" }
+                                    if local_v_count > 0 {
+                                        span {
+                                            class: "sb-count sb-count-ok",
+                                            title: "Modo Bóveda Local activo ({local_v_count} local)",
+                                            "{local_v_count}"
+                                        }
+                                    }
+                                }
+
+                                button {
+                                    class: "sb-vgroup-item",
+                                    title: "Mostrar todo el historial (limpia la búsqueda)",
+                                    onclick: move |_| {
+                                        search_query.set(String::new());
+                                        scope_filter.set(SidebarScope::All);
+                                    },
+                                    svg {
+                                        class: "sb-vgroup-icon",
+                                        view_box: "0 0 24 24",
+                                        fill: "none",
+                                        stroke: "currentColor",
+                                        stroke_width: "2",
+                                        stroke_linecap: "round",
+                                        stroke_linejoin: "round",
+                                        circle { cx: "12", cy: "12", r: "10" }
+                                        polyline { points: "12 6 12 12 16 14" }
+                                    }
+                                    span { class: "sb-vgroup-label", "Historial de chats" }
                                 }
                             }
                         }
-                    }
-
-                    // Navigation Button: "Bóveda"
-                    {
-                        let is_vault_view = active_view.map(|av| *av.read() == ActiveView::Vault).unwrap_or(false);
-                        let local_v_count = crate::vault::load_local_vault_records().len();
-                        rsx! {
-                            button {
-                                class: if is_vault_view { "sidebar-btn-nav active justify-between" } else { "sidebar-btn-nav justify-between" },
-                                title: "Explorar archivos y carpetas de tus bóvedas locales y en la nube",
-                                onclick: move |_| {
-                                    if let Some(mut s) = is_settings_open {
-                                        s.0.set(false);
-                                    }
-                                    if let Some(mut av) = active_view {
-                                        av.set(ActiveView::Vault);
-                                    }
-                                },
-                                div {
-                                    class: "flex items-center gap-2.5",
-                                    Icon { d: ICON_VAULT, class: "w-4 h-4 text-amber-400 flex-none" }
-                                    span { "Bóveda" }
-                                }
-                                if local_v_count > 0 {
-                                    span {
-                                        class: "text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30",
-                                        title: "Modo Bóveda Local activo ({local_v_count} local)",
-                                        "{local_v_count} local"
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Button: "Nueva conversación" (Secondary when 0 workspaces to prevent CTA conflict)
-                    {
-                        let has_no_ws = workspaces.read().is_empty();
-                        let btn_class = if has_no_ws { "sidebar-btn-nav group" } else { "sidebar-btn-primary group" };
-                        rsx! {
-                            button {
-                                class: "{btn_class}",
-                                onclick: move |_| {
-                                    if let Some(mut av) = active_view {
-                                        av.set(ActiveView::Chat);
-                                    }
-                                    if let Some(ref handler) = props.on_new_chat {
-                                        handler.call(());
-                                    }
-                                },
-                                svg {
-                                    class: "w-3.5 h-3.5 transition-transform group-hover:rotate-90",
-                                    view_box: "0 0 24 24",
-                                    fill: "none",
-                                    stroke: "currentColor",
-                                    stroke_width: "2.5",
-                                    stroke_linecap: "round",
-                                    stroke_linejoin: "round",
-                                    path { d: "M12 5v14M5 12h14" }
-                                }
-                                span { "Nueva conversación" }
-                            }
-                        }
-                    }
-
-                    // Navigation Button: "Historial de chats"
-                    button {
-                        class: "sidebar-btn-nav",
-                        onclick: move |_| {
-                            // History trigger / filter reset
-                            search_query.set(String::new());
-                        },
-                        svg {
-                            class: "w-4 h-4 text-zinc-400 flex-none",
-                            view_box: "0 0 24 24",
-                            fill: "none",
-                            stroke: "currentColor",
-                            stroke_width: "2",
-                            stroke_linecap: "round",
-                            stroke_linejoin: "round",
-                            circle { cx: "12", cy: "12", r: "10" }
-                            polyline { points: "12 6 12 12 16 14" }
-                        }
-                        span { "Historial de chats" }
                     }
 
                     // Quick Search Bar placed contextually right after Historial de chats
@@ -569,7 +570,36 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                         }
                     }
 
+                    // SEGMENTED CONTROL: alcance del listado (solo con Kyō Web conectado)
+                    if cloud_account.is_some() {
+                        {
+                            let scope_now = *scope_filter.read();
+                            rsx! {
+                                div {
+                                    class: "sb-segmented sb-segmented-block",
+                                    role: "radiogroup",
+                                    aria_label: "Filtrar espacios",
+                                    for (scope, label) in [
+                                        (SidebarScope::All, "Todo"),
+                                        (SidebarScope::Local, "Local"),
+                                        (SidebarScope::Cloud, "Nube"),
+                                    ] {
+                                        button {
+                                            key: "{label}",
+                                            class: if scope_now == scope { "sb-segment is-selected" } else { "sb-segment" },
+                                            role: "radio",
+                                            aria_checked: if scope_now == scope { "true" } else { "false" },
+                                            onclick: move |_| scope_filter.set(scope),
+                                            "{label}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Workspaces List (Accordion)
+                    if cloud_account.is_none() || *scope_filter.read() != SidebarScope::Cloud {
                     div {
                         class: "flex flex-col gap-1.5",
                         if workspaces.read().is_empty() {
@@ -715,9 +745,10 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                             }
                         }
                     }
+                    }
 
                     // Espacios y bóvedas sincronizados desde Kyō Web
-                    if let Some(acc) = cloud_account.clone() {
+                    if let Some(acc) = cloud_account.clone().filter(|_| *scope_filter.read() != SidebarScope::Local) {
                         {
                             let ctx_now = cloud_context.read().clone();
                             let active_res: Option<CloudResource> = ctx_now.or_else(|| acc.primary_vault_resource());
@@ -745,9 +776,11 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                                             let chat_pick = res.clone();
                                             rsx! {
                                                 div {
-                                                    class: "flex items-center gap-1 w-full",
+                                                    class: if is_vault { "sb-connected sb-connected-fill" } else { "flex items-center w-full" },
+                                                    role: "group",
+                                                    aria_label: "Acciones del contexto activo",
                                                     button {
-                                                        class: "sidebar-cloud-active flex-1 min-w-0",
+                                                        class: if is_vault { "sidebar-cloud-active sb-connected-item flex-1 min-w-0" } else { "sidebar-cloud-active flex-1 min-w-0" },
                                                         title: if is_vault { "Ver y explorar archivos de esta bóveda" } else { "Iniciar un nuevo chat con este contexto" },
                                                         onclick: move |_| {
                                                             cloud_context.set(Some(pick.clone()));
@@ -774,14 +807,14 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                                                             span { class: "sidebar-cloud-name", "{res.name}" }
                                                         }
                                                         if is_vault {
-                                                            Icon { d: ICON_FOLDER, class: "dk-ic-sm sidebar-cloud-cta text-amber-400" }
+                                                            Icon { d: ICON_FOLDER, class: "dk-ic-sm sidebar-cloud-cta" }
                                                         } else {
                                                             Icon { d: ICON_CHAT, class: "dk-ic-sm sidebar-cloud-cta" }
                                                         }
                                                     }
                                                     if is_vault {
                                                         button {
-                                                            class: "p-2 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-indigo-400 transition-colors flex-none",
+                                                            class: "sb-connected-item sb-connected-icon",
                                                             title: "Chatear con esta bóveda",
                                                             onclick: move |_| {
                                                                 cloud_context.set(Some(chat_pick.clone()));
@@ -860,115 +893,151 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                 div {
                     class: "sidebar-dock",
 
-                    // Settings Button
-                    button {
-                        class: "sidebar-dock-btn",
-                        title: "Ajustes de Kyo y Conexión",
-                        onclick: move |_| {
-                            if let Some(mut s) = is_settings_open {
-                                s.0.set(true);
+                    // CONNECTED BUTTON GROUP: Ajustes · Docs · GitHub
+                    div {
+                        class: "sb-connected",
+                        role: "group",
+                        aria_label: "Ajustes y recursos",
+
+                        button {
+                            class: "sb-connected-item sb-connected-icon",
+                            title: "Ajustes de Kyo y Conexión",
+                            onclick: move |_| {
+                                if let Some(mut s) = is_settings_open {
+                                    s.0.set(true);
+                                }
+                            },
+                            svg {
+                                class: "w-4 h-4",
+                                view_box: "0 0 24 24",
+                                fill: "none",
+                                stroke: "currentColor",
+                                stroke_width: "2",
+                                stroke_linecap: "round",
+                                stroke_linejoin: "round",
+                                circle { cx: "12", cy: "12", r: "3" }
+                                path { d: "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" }
                             }
-                        },
-                        svg {
-                            class: "w-4 h-4",
-                            view_box: "0 0 24 24",
-                            fill: "none",
-                            stroke: "currentColor",
-                            stroke_width: "2",
-                            stroke_linecap: "round",
-                            stroke_linejoin: "round",
-                            circle { cx: "12", cy: "12", r: "3" }
-                            path { d: "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" }
+                        }
+
+                        a {
+                            class: "sb-connected-item sb-connected-icon",
+                            title: "Documentación de Kyo",
+                            href: "https://github.com/Grivyzom/KyoDesktop#readme",
+                            target: "_blank",
+                            rel: "noopener noreferrer",
+                            svg {
+                                class: "w-4 h-4",
+                                view_box: "0 0 24 24",
+                                fill: "none",
+                                stroke: "currentColor",
+                                stroke_width: "2",
+                                stroke_linecap: "round",
+                                stroke_linejoin: "round",
+                                path { d: "M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" }
+                                path { d: "M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" }
+                            }
+                        }
+
+                        a {
+                            class: "sb-connected-item sb-connected-icon",
+                            title: "Repositorio en GitHub",
+                            href: "https://github.com/Grivyzom/KyoDesktop",
+                            target: "_blank",
+                            rel: "noopener noreferrer",
+                            svg {
+                                class: "w-4 h-4",
+                                view_box: "0 0 24 24",
+                                fill: "currentColor",
+                                path {
+                                    fill_rule: "evenodd",
+                                    clip_rule: "evenodd",
+                                    d: "M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
+                                }
+                            }
                         }
                     }
 
-                    // Theme Toggle (Light / Dark)
-                    button {
-                        class: "sidebar-dock-btn",
-                        title: if *app_theme.0.read() { "Cambiar a modo claro" } else { "Cambiar a modo oscuro" },
-                        onclick: move |_| {
-                            let next_is_dark = !*app_theme.0.read();
-                            app_theme.0.set(next_is_dark);
-                            let next_mode = if next_is_dark {
+                    // SEGMENTED CONTROL: Tema (Sistema / Claro / Oscuro)
+                    {
+                        let mode_now = app_theme_mode
+                            .map(|m| *m.0.read())
+                            .unwrap_or(if *app_theme.0.read() {
                                 crate::models::ThemePreference::Dark
                             } else {
                                 crate::models::ThemePreference::Light
-                            };
-                            if let Some(mut m) = app_theme_mode {
-                                m.0.set(next_mode);
-                            }
-                            let _ = crate::settings::save_theme_mode(next_mode);
-                        },
-                        if *app_theme.0.read() {
-                            // Moon icon
-                            svg {
-                                class: "w-4 h-4 text-amber-300/90",
-                                view_box: "0 0 24 24",
-                                fill: "none",
-                                stroke: "currentColor",
-                                stroke_width: "2",
-                                stroke_linecap: "round",
-                                stroke_linejoin: "round",
-                                path { d: "M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" }
-                            }
-                        } else {
-                            // Sun icon (en modo claro: amber-600 oscuro de alto contraste WCAG AA)
-                            svg {
-                                class: "w-4 h-4 text-amber-600 hover:text-amber-500 transition-colors",
-                                view_box: "0 0 24 24",
-                                fill: "none",
-                                stroke: "currentColor",
-                                stroke_width: "2",
-                                stroke_linecap: "round",
-                                stroke_linejoin: "round",
-                                circle { cx: "12", cy: "12", r: "5" }
-                                line { x1: "12", y1: "1", x2: "12", y2: "3" }
-                                line { x1: "12", y1: "21", x2: "12", y2: "23" }
-                                line { x1: "4.22", y1: "4.22", x2: "5.64", y2: "5.64" }
-                                line { x1: "18.36", y1: "18.36", x2: "19.78", y2: "19.78" }
-                                line { x1: "1", y1: "12", x2: "3", y2: "12" }
-                                line { x1: "21", y1: "12", x2: "23", y2: "12" }
-                                line { x1: "4.22", y1: "19.78", x2: "5.64", y2: "18.36" }
-                                line { x1: "18.36", y1: "5.64", x2: "19.78", y2: "4.22" }
-                            }
-                        }
-                    }
-
-                    // Docs Button
-                    a {
-                        class: "sidebar-dock-btn",
-                        title: "Documentación de Kyo",
-                        href: "https://github.com/Grivyzom/KyoDesktop#readme",
-                        target: "_blank",
-                        rel: "noopener noreferrer",
-                        svg {
-                            class: "w-4 h-4",
-                            view_box: "0 0 24 24",
-                            fill: "none",
-                            stroke: "currentColor",
-                            stroke_width: "2",
-                            stroke_linecap: "round",
-                            stroke_linejoin: "round",
-                            path { d: "M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" }
-                            path { d: "M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" }
-                        }
-                    }
-
-                    // GitHub External Link Button
-                    a {
-                        class: "sidebar-dock-btn",
-                        title: "Repositorio en GitHub",
-                        href: "https://github.com/Grivyzom/KyoDesktop",
-                        target: "_blank",
-                        rel: "noopener noreferrer",
-                        svg {
-                            class: "w-4 h-4",
-                            view_box: "0 0 24 24",
-                            fill: "currentColor",
-                            path {
-                                fill_rule: "evenodd",
-                                clip_rule: "evenodd",
-                                d: "M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
+                            });
+                        rsx! {
+                            div {
+                                class: "sb-segmented",
+                                role: "radiogroup",
+                                aria_label: "Tema",
+                                for (pref, label) in [
+                                    (crate::models::ThemePreference::System, "Tema del sistema"),
+                                    (crate::models::ThemePreference::Light, "Modo claro"),
+                                    (crate::models::ThemePreference::Dark, "Modo oscuro"),
+                                ] {
+                                    button {
+                                        key: "{label}",
+                                        class: if mode_now == pref { "sb-segment sb-segment-icon is-selected" } else { "sb-segment sb-segment-icon" },
+                                        role: "radio",
+                                        aria_checked: if mode_now == pref { "true" } else { "false" },
+                                        title: "{label}",
+                                        onclick: move |_| {
+                                            let is_dark = match pref {
+                                                crate::models::ThemePreference::System => crate::settings::detect_windows_theme_is_dark(),
+                                                crate::models::ThemePreference::Dark => true,
+                                                crate::models::ThemePreference::Light => false,
+                                            };
+                                            app_theme.0.set(is_dark);
+                                            if let Some(mut m) = app_theme_mode {
+                                                m.0.set(pref);
+                                            }
+                                            let _ = crate::settings::save_theme_mode(pref);
+                                        },
+                                        match pref {
+                                            crate::models::ThemePreference::System => rsx! {
+                                                svg {
+                                                    class: "w-3.5 h-3.5",
+                                                    view_box: "0 0 24 24",
+                                                    fill: "none",
+                                                    stroke: "currentColor",
+                                                    stroke_width: "2",
+                                                    stroke_linecap: "round",
+                                                    stroke_linejoin: "round",
+                                                    rect { x: "2", y: "3", width: "20", height: "14", rx: "2" }
+                                                    line { x1: "8", y1: "21", x2: "16", y2: "21" }
+                                                    line { x1: "12", y1: "17", x2: "12", y2: "21" }
+                                                }
+                                            },
+                                            crate::models::ThemePreference::Light => rsx! {
+                                                svg {
+                                                    class: "w-3.5 h-3.5",
+                                                    view_box: "0 0 24 24",
+                                                    fill: "none",
+                                                    stroke: "currentColor",
+                                                    stroke_width: "2",
+                                                    stroke_linecap: "round",
+                                                    stroke_linejoin: "round",
+                                                    circle { cx: "12", cy: "12", r: "4" }
+                                                    path { d: "M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" }
+                                                }
+                                            },
+                                            crate::models::ThemePreference::Dark => rsx! {
+                                                svg {
+                                                    class: "w-3.5 h-3.5",
+                                                    view_box: "0 0 24 24",
+                                                    fill: "none",
+                                                    stroke: "currentColor",
+                                                    stroke_width: "2",
+                                                    stroke_linecap: "round",
+                                                    stroke_linejoin: "round",
+                                                    path { d: "M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" }
+                                                }
+                                            },
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -4317,3 +4317,220 @@ body.light .template-card:hover,
   color: var(--kyo-fg-primary);
 }
 
+
+/* ==========================================================================
+   SIDEBAR BUTTON GROUPS (Claude-inspired)
+   - .sb-vgroup     → Vertical button group (navegación principal)
+   - .sb-segmented  → Segmented control (tema, alcance de espacios)
+   - .sb-connected  → Connected button group (dock, acciones de bóveda)
+   Principios: superficies planas, rellenos suaves en vez de bordes y brillos,
+   un único estado "seleccionado" por grupo, radios consistentes (10 / 7 px).
+   ========================================================================== */
+
+:root,
+:root.dark,
+html.dark,
+body.dark {
+  --sb-group-bg: rgba(255, 255, 255, 0.025);
+  --sb-group-border: rgba(255, 255, 255, 0.06);
+  --sb-item-fg: #a1a1aa;
+  --sb-item-hover-bg: rgba(255, 255, 255, 0.05);
+  --sb-item-active-bg: rgba(255, 255, 255, 0.085);
+  --sb-item-active-fg: #fafafa;
+  --sb-divider: rgba(255, 255, 255, 0.06);
+  --sb-thumb-bg: rgba(255, 255, 255, 0.1);
+  --sb-thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --sb-count-bg: rgba(255, 255, 255, 0.06);
+  --sb-focus-ring: rgba(129, 140, 248, 0.55);
+}
+
+:root.light,
+html.light,
+body.light,
+.light {
+  --sb-group-bg: rgba(15, 23, 42, 0.025);
+  --sb-group-border: rgba(15, 23, 42, 0.07);
+  --sb-item-fg: #475569;
+  --sb-item-hover-bg: rgba(15, 23, 42, 0.045);
+  --sb-item-active-bg: rgba(15, 23, 42, 0.075);
+  --sb-item-active-fg: #0f172a;
+  --sb-divider: rgba(15, 23, 42, 0.08);
+  --sb-thumb-bg: #ffffff;
+  --sb-thumb-shadow: 0 1px 2px rgba(15, 23, 42, 0.12), inset 0 0 0 1px rgba(15, 23, 42, 0.06);
+  --sb-count-bg: rgba(15, 23, 42, 0.06);
+  --sb-focus-ring: rgba(79, 70, 229, 0.45);
+}
+
+/* ---- Primary action: Nueva conversación -------------------------------- */
+.sb-new-chat {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--kyo-fg-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.sb-new-chat:hover { background-color: var(--sb-item-hover-bg); }
+.sb-new-chat:active { background-color: var(--sb-item-active-bg); }
+.sb-new-chat-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 9999px;
+  background-color: var(--kyo-accent);
+  color: #ffffff;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+.sb-new-chat:hover .sb-new-chat-icon { filter: brightness(1.1); transform: scale(1.06); }
+.sb-new-chat-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- Vertical button group --------------------------------------------- */
+.sb-vgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 3px;
+  border-radius: 10px;
+  background-color: var(--sb-group-bg);
+  border: 1px solid var(--sb-group-border);
+}
+.sb-vgroup-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sb-item-fg);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.sb-vgroup-item:hover { background-color: var(--sb-item-hover-bg); color: var(--kyo-fg-primary); }
+.sb-vgroup-item:active { background-color: var(--sb-item-active-bg); }
+.sb-vgroup-item.is-active {
+  background-color: var(--sb-item-active-bg);
+  color: var(--sb-item-active-fg);
+  font-weight: 600;
+}
+.sb-vgroup-icon { width: 15px; height: 15px; flex: none; opacity: 0.85; }
+.sb-vgroup-item.is-active .sb-vgroup-icon { opacity: 1; color: var(--kyo-accent); }
+.sb-vgroup-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.sb-count {
+  flex: none;
+  min-width: 18px;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background-color: var(--sb-count-bg);
+  color: var(--kyo-fg-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 14px;
+  text-align: center;
+}
+.sb-count-ok { color: var(--kyo-success-fg); }
+
+/* ---- Segmented control ------------------------------------------------- */
+.sb-segmented {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background-color: var(--sb-group-bg);
+  border: 1px solid var(--sb-group-border);
+}
+.sb-segmented-block { display: flex; width: 100%; }
+.sb-segmented-block .sb-segment { flex: 1 1 0; }
+.sb-segment {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sb-item-fg);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.sb-segment-icon { width: 26px; padding: 0; }
+.sb-segment:hover:not(.is-selected) { color: var(--kyo-fg-primary); background-color: var(--sb-item-hover-bg); }
+.sb-segment.is-selected {
+  background-color: var(--sb-thumb-bg);
+  color: var(--sb-item-active-fg);
+  box-shadow: var(--sb-thumb-shadow);
+  font-weight: 600;
+  cursor: default;
+}
+
+/* ---- Connected button group -------------------------------------------- */
+.sb-connected {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 9px;
+  background-color: var(--sb-group-bg);
+  border: 1px solid var(--sb-group-border);
+  overflow: hidden;
+}
+.sb-connected-fill { display: flex; width: 100%; }
+.sb-connected-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--sb-item-fg);
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.sb-connected-item + .sb-connected-item { box-shadow: inset 1px 0 0 var(--sb-divider); }
+.sb-connected-item:hover { background-color: var(--sb-item-hover-bg); color: var(--kyo-fg-primary); }
+.sb-connected-item:active { background-color: var(--sb-item-active-bg); }
+.sb-connected-icon { justify-content: center; width: 32px; min-height: 28px; flex: none; }
+
+/* Bóveda activa dentro de un grupo conectado: la tarjeta pierde su marco propio */
+.sb-connected .sidebar-cloud-active { border: none; border-radius: 0; background: transparent; }
+.sb-connected .sidebar-cloud-active:hover { background-color: var(--sb-item-hover-bg); }
+.sb-connected-fill .sb-connected-icon { width: 38px; }
+
+/* Focus visible compartido */
+.sb-new-chat:focus-visible,
+.sb-vgroup-item:focus-visible,
+.sb-segment:focus-visible,
+.sb-connected-item:focus-visible {
+  outline: 2px solid var(--sb-focus-ring);
+  outline-offset: -2px;
+}
+
+/* Dock más compacto para alojar ambos grupos */
+.sidebar-dock { padding: 10px 12px; gap: 8px; }
