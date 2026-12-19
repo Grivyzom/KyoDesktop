@@ -9,6 +9,7 @@ static WS_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub enum ActiveView {
     Dashboard,
     Projects,
+    Modules,
     Chat,
     Vault,
 }

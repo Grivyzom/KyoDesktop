@@ -4,8 +4,8 @@ use dioxus::prelude::*;
 use ui::{
     detect_windows_theme_is_dark, load_font_family, load_theme_mode, load_theme_preference,
     load_downloads_dir, spawn_music_monitor, spawn_sidecar_service, terminate_sidecar, ActiveView,
-    AppDownloadsDir, AppFont, AppTheme, AppThemeMode, ChatContainer, Dashboard, IsSettingsOpen,
-    KyoCloud, MusicContext, ProjectsView, SettingsModal, SettingsTab, Sidebar, SidecarState,
+    AppDownloadsDir, AppFont, DevModulesState, AppTheme, AppThemeMode, ChatContainer, Dashboard, IsSettingsOpen,
+    KyoCloud, ModulesView, MusicContext, ProjectsView, SettingsModal, SettingsTab, Sidebar, SidecarState,
     ThemePreference, VaultView, Workspace,
 };
 
@@ -197,6 +197,8 @@ fn App() -> Element {
     let _workspaces = use_context_provider(|| Signal::new(Vec::<Workspace>::new()));
     // Estado compartido de la conexión con Kyō Web (Dashboard ↔ Sidebar); sobrevive al cambio de vista
     let _kyo_cloud = use_context_provider(KyoCloud::new);
+    // Catálogo e instalaciones de módulos: vive aquí para que una instalación siga al cambiar de vista
+    let _dev_modules = use_context_provider(DevModulesState::new);
     let is_settings_open = use_context_provider(|| IsSettingsOpen(Signal::new(false)));
     let _settings_target_tab = use_context_provider(|| Signal::new(Option::<SettingsTab>::None));
     let _downloads_dir = use_context_provider(|| AppDownloadsDir(Signal::new(load_downloads_dir())));
@@ -314,6 +316,7 @@ fn App() -> Element {
                     match *active_view.read() {
                         ActiveView::Dashboard => rsx! { Dashboard {} },
                         ActiveView::Projects => rsx! { ProjectsView {} },
+                        ActiveView::Modules => rsx! { ModulesView {} },
                         ActiveView::Chat => rsx! { ChatContainer {} },
                         ActiveView::Vault => rsx! { VaultView {} },
                     }
