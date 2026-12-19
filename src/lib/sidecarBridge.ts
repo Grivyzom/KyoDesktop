@@ -17,8 +17,8 @@ export type ConnectionStatus =
   | 'auth_error'
   | 'offline';
 
-export const DEFAULT_MCP_SERVER_URL = 'https://kyo.broco.dev';
-export const REMOTE_CLOUD_URL = 'https://kyo.broco.dev/api/v1';
+export const DEFAULT_MCP_SERVER_URL = 'https://kyo.grivyzom.com';
+export const REMOTE_CLOUD_URL = 'https://kyo.grivyzom.com/api/v1';
 
 export interface SessionConfig {
   token?: string | null;

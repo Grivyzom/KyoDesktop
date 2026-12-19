@@ -19,8 +19,8 @@ use crate::sidecar::{SidecarConnectionStatus, SidecarState};
 
 const CHAT_CSS: &str = include_str!("../assets/styling/chat.css");
 
-pub(crate) const KYO_WEB_URL: &str = "https://kyo.broco.dev";
-pub(crate) const KYO_MCP_URL: &str = "https://kyo.broco.dev/mcp";
+pub(crate) const KYO_WEB_URL: &str = "https://kyo.grivyzom.com";
+pub(crate) const KYO_MCP_URL: &str = "https://kyo.grivyzom.com/mcp";
 
 // ── Iconos (trazos estilo Lucide, un único `path`) ──────────────────────────
 pub(crate) const ICON_CHECK: &str = "M20 6L9 17l-5-5";
@@ -417,7 +417,7 @@ pub async fn probe_kyo_backend(
             None
         };
         let detail = match server_desc {
-            Some(d) => format!("{d}. Si generaste un nuevo token en kyo.broco.dev, el token guardado en el equipo fue revocado. Actualiza tu Token Key pegando el actual."),
+            Some(d) => format!("{d}. Si generaste un nuevo token en kyo.grivyzom.com, el token guardado en el equipo fue revocado. Actualiza tu Token Key pegando el actual."),
             None => "Token de autenticación rechazado (HTTP 401 Unauthorized). Verifique que el Token Key sea el actual y no haya expirado.".to_string(),
         };
         return Err((detail, true, Some(status_code)));
@@ -1425,7 +1425,7 @@ fn CredentialFields(
                             }
                         }
                     }
-                    p { class: "dk-muted", "Predeterminado: https://kyo.broco.dev. Cámbialo solo para una instancia local o de desarrollo." }
+                    p { class: "dk-muted", "Predeterminado: https://kyo.grivyzom.com. Cámbialo solo para una instancia local o de desarrollo." }
                 }
             }
         }

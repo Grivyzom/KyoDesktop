@@ -864,7 +864,8 @@ fn get_session_config() -> SessionConfig {
                         }
                     }
                     if let Some(url) = map.get("server_url").or_else(|| map.get("upstream")).and_then(|u| u.as_str()) {
-                        config.server_url = Some(url.to_string());
+                        // Migración: el dominio antiguo kyo.broco.dev pasó a kyo.grivyzom.com
+                        config.server_url = Some(url.replace("kyo.broco.dev", "kyo.grivyzom.com"));
                     }
                     if let Some(pid) = map.get("active_profile_id").and_then(|p| p.as_str()) {
                         config.active_profile_id = Some(pid.to_string());

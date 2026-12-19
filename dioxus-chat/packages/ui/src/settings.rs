@@ -353,7 +353,7 @@ fn read_or_refresh_session_cache() -> CachedSession {
         }
 
         let mut next = CachedSession {
-            server_url: "https://kyo.broco.dev".to_string(),
+            server_url: "https://kyo.grivyzom.com".to_string(),
             file_mtime: current_mtime,
             last_checked: Some(Instant::now()),
             ..Default::default()
@@ -375,7 +375,8 @@ fn read_or_refresh_session_cache() -> CachedSession {
                     if let Some(u) = map.get("server_url").or_else(|| map.get("upstream")).and_then(|v| v.as_str()) {
                         let tu = u.trim();
                         if !tu.is_empty() {
-                            next.server_url = tu.to_string();
+                            // Migración: el dominio antiguo kyo.broco.dev pasó a kyo.grivyzom.com
+                            next.server_url = tu.replace("kyo.broco.dev", "kyo.grivyzom.com");
                         }
                     }
                     if let Some(raw_rt) = map.get("refresh_token").and_then(|t| t.as_str()) {
@@ -403,7 +404,7 @@ fn read_or_refresh_session_cache() -> CachedSession {
                 next.token = decrypt_token_from_storage(&env_tok);
             }
         }
-        if next.server_url == "https://kyo.broco.dev" {
+        if next.server_url == "https://kyo.grivyzom.com" {
             if let Ok(env_url) = std::env::var("KYO_UPSTREAM").or_else(|_| std::env::var("KYO_SERVER_URL")) {
                 let tu = env_url.trim();
                 if !tu.is_empty() {
@@ -573,7 +574,7 @@ pub fn save_full_session_config(
             if !trimmed_url.is_empty() {
                 guard.server_url = trimmed_url;
             } else if guard.server_url.is_empty() {
-                guard.server_url = "https://kyo.broco.dev".to_string();
+                guard.server_url = "https://kyo.grivyzom.com".to_string();
             }
             if let Some(u) = username.map(|s| s.trim()).filter(|s| !s.is_empty()) {
                 guard.username = Some(u.to_string());
@@ -735,7 +736,7 @@ pub fn load_server_url() -> String {
     if !cached.server_url.is_empty() {
         cached.server_url
     } else {
-        "https://kyo.broco.dev".to_string()
+        "https://kyo.grivyzom.com".to_string()
     }
 }
 
@@ -1875,10 +1876,10 @@ pub fn SettingsModal(mut is_open: Signal<bool>) -> Element {
                                     div {
                                         class: "flex items-center justify-between",
                                         label { class: "text-zinc-300 font-medium", "Servidor Remoto Kyo / MCP (Upstream)" }
-                                        if *upstream_input.read() != "https://kyo.broco.dev" {
+                                        if *upstream_input.read() != "https://kyo.grivyzom.com" {
                                             button {
                                                 class: "text-[10px] text-indigo-400 hover:text-indigo-300 transition-colors cursor-pointer",
-                                                onclick: move |_| upstream_input.set("https://kyo.broco.dev".to_string()),
+                                                onclick: move |_| upstream_input.set("https://kyo.grivyzom.com".to_string()),
                                                 "Restablecer Oficial"
                                             }
                                         }
@@ -1886,7 +1887,7 @@ pub fn SettingsModal(mut is_open: Signal<bool>) -> Element {
                                     input {
                                         class: "w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-200 text-xs font-mono focus:outline-none focus:border-indigo-500",
                                         value: "{upstream_input}",
-                                        placeholder: "https://kyo.broco.dev",
+                                        placeholder: "https://kyo.grivyzom.com",
                                         oninput: move |evt| upstream_input.set(evt.value()),
                                     }
                                     p { class: "text-[10px] text-zinc-500", "Endpoint oficial de sincronización e inferencia para el agente Kyo y MCP (requiere HTTPS)." }

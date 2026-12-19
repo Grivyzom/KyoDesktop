@@ -140,7 +140,7 @@ pub fn spawn(app: &AppHandle) {
         .env("KYO_MODE", "local")
         .env("PORT", "0")
         .env("KYO_PORT", "0")
-        .env("KYO_UPSTREAM", "https://kyo.broco.dev")
+        .env("KYO_UPSTREAM", "https://kyo.grivyzom.com")
         .env("KYO_DB_DIR", &db_dir);
 
     #[cfg(windows)]

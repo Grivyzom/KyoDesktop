@@ -3558,7 +3558,7 @@ pub fn VaultView() -> Element {
                     button {
                         class: "dk-btn dk-btn-ghost dk-btn-sm",
                         title: "Abrir Kyō Web en el navegador",
-                        onclick: move |_| open_in_browser("https://kyo.broco.dev/vaults"),
+                        onclick: move |_| open_in_browser("https://kyo.grivyzom.com/vaults"),
                         Icon { d: ICON_EXTERNAL, class: "dk-ic-sm" }
                         span { "Ver en Web" }
                     }

@@ -69,7 +69,7 @@ impl Default for SidecarState {
             status: SidecarConnectionStatus::Detecting,
             port: None,
             latency_ms: None,
-            upstream: "https://kyo.broco.dev".to_string(),
+            upstream: "https://kyo.grivyzom.com".to_string(),
             db_dir: "replicas".to_string(),
             error: None,
         }
@@ -208,7 +208,7 @@ pub fn spawn_sidecar_service(mut sidecar_state: Signal<SidecarState>) {
     cmd.current_dir(exe_path.parent().unwrap_or(Path::new(".")));
     cmd.env("PORT", "0");
     cmd.env("KYO_MODE", "local");
-    cmd.env("KYO_UPSTREAM", "https://kyo.broco.dev");
+    cmd.env("KYO_UPSTREAM", "https://kyo.grivyzom.com");
     cmd.env("KYO_DB_DIR", &db_dir);
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());

@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	defaultKyoServerURL = "https://kyo.broco.dev"
+	defaultKyoServerURL = "https://kyo.grivyzom.com"
 	kyoSidecarVersion   = "0.1.0"
 	kyoSidecarUserAgent = "kyo-desktop/0.1.0"
 	dpapiPrefix         = "dpapi:v1:"
@@ -153,7 +153,8 @@ func loadAccountSession(flagURL string) (desktopSession, error) {
 				sess.RefreshToken = decryptDiskToken(rt)
 			}
 			if u, ok := m["server_url"].(string); ok && strings.TrimSpace(u) != "" {
-				sess.ServerURL = strings.TrimSpace(u)
+				// Migración: el dominio antiguo kyo.broco.dev pasó a kyo.grivyzom.com
+				sess.ServerURL = strings.ReplaceAll(strings.TrimSpace(u), "kyo.broco.dev", "kyo.grivyzom.com")
 			}
 			if cid, ok := m["oauth_client_id"].(string); ok && strings.TrimSpace(cid) != "" {
 				sess.ClientID = strings.TrimSpace(cid)
@@ -179,7 +180,7 @@ func loadAccountSession(flagURL string) (desktopSession, error) {
 				sess.RefreshToken = cfg.RefreshToken
 				sess.ExpiresAt = cfg.ExpiresAt
 				if sess.ServerURL == "" {
-					sess.ServerURL = cfg.ServerURL
+					sess.ServerURL = strings.ReplaceAll(cfg.ServerURL, "kyo.broco.dev", "kyo.grivyzom.com")
 				}
 				if sess.ClientID == "" {
 					sess.ClientID = "kyo-cli"

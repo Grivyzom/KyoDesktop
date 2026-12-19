@@ -5,7 +5,7 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-pub const DEFAULT_SERVER_URL: &str = "https://kyo.broco.dev";
+pub const DEFAULT_SERVER_URL: &str = "https://kyo.grivyzom.com";
 pub const OAUTH_CLIENT_ID: &str = "kyo-desktop";
 const USER_AGENT: &str = "kyo-desktop/0.1.0";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -540,15 +540,15 @@ mod tests {
     #[test]
     fn test_normalize_server_url() {
         assert_eq!(
-            normalize_server_url("https://kyo.broco.dev/api/v1/").unwrap(),
-            "https://kyo.broco.dev"
+            normalize_server_url("https://kyo.grivyzom.com/api/v1/").unwrap(),
+            "https://kyo.grivyzom.com"
         );
         assert_eq!(
             normalize_server_url("http://127.0.0.1:8080/api/v1").unwrap(),
             "http://127.0.0.1:8080"
         );
-        assert!(normalize_server_url("http://kyo.broco.dev").is_err());
-        assert!(normalize_server_url("https://user:pass@kyo.broco.dev").is_err());
+        assert!(normalize_server_url("http://kyo.grivyzom.com").is_err());
+        assert!(normalize_server_url("https://user:pass@kyo.grivyzom.com").is_err());
     }
 
     #[test]

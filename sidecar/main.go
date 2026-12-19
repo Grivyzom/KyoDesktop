@@ -107,7 +107,7 @@ func corsMiddleware(next http.Handler) http.Handler {
 			"https://tauri.localhost": true,
 			"http://localhost":        true,
 			"http://localhost:8080":   true,
-			"https://kyo.broco.dev":   true,
+			"https://kyo.grivyzom.com":   true,
 		}
 
 		if allowedOrigins[origin] {
@@ -154,7 +154,7 @@ func main() {
 	}
 	upstream := os.Getenv("KYO_UPSTREAM")
 	if upstream == "" {
-		upstream = "https://kyo.broco.dev"
+		upstream = "https://kyo.grivyzom.com"
 	}
 	dbDir := os.Getenv("KYO_DB_DIR")
 	if dbDir == "" {
