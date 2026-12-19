@@ -48,3 +48,17 @@ pub use kyo_cli::*;
 pub mod projects_view;
 pub use projects_view::*;
 
+pub mod terminal_backend;
+
+pub mod terminal;
+pub use terminal::TerminalView;
+
+/// Si el proceso se lanzó como helper elevado de la terminal, ejecuta el puente y devuelve su código.
+pub fn run_terminal_helper_if_requested() -> Option<i32> {
+    terminal_backend::run_helper_if_requested()
+}
+
+/// Cierra todas las sesiones de terminal abiertas (al salir de la app).
+pub fn terminate_terminals() {
+    terminal_backend::close_all_sessions();
+}

@@ -288,6 +288,7 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                         let is_dash = current_view == Some(ActiveView::Dashboard);
                         let is_projects_view = current_view == Some(ActiveView::Projects);
                         let is_vault_view = current_view == Some(ActiveView::Vault);
+                        let is_terminal_view = current_view == Some(ActiveView::Terminal);
                         let linked_count = crate::kyo_cli::list_registered_roots().len();
                         let local_v_count = crate::vault::load_local_vault_records().len();
                         rsx! {
@@ -373,6 +374,33 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                                             "{local_v_count}"
                                         }
                                     }
+                                }
+
+                                button {
+                                    class: if is_terminal_view { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
+                                    aria_current: if is_terminal_view { "page" } else { "false" },
+                                    title: "Terminal integrada: CMD, PowerShell (también como administrador), WSL y SSH",
+                                    onclick: move |_| {
+                                        if let Some(mut s) = is_settings_open {
+                                            s.0.set(false);
+                                        }
+                                        if let Some(mut av) = active_view {
+                                            av.set(ActiveView::Terminal);
+                                        }
+                                    },
+                                    svg {
+                                        class: "sb-vgroup-icon",
+                                        view_box: "0 0 24 24",
+                                        fill: "none",
+                                        stroke: "currentColor",
+                                        stroke_width: "2",
+                                        stroke_linecap: "round",
+                                        stroke_linejoin: "round",
+                                        rect { x: "3", y: "4", width: "18", height: "16", rx: "2" }
+                                        polyline { points: "7 9 10 12 7 15" }
+                                        line { x1: "13", y1: "15", x2: "17", y2: "15" }
+                                    }
+                                    span { class: "sb-vgroup-label", "Terminal" }
                                 }
 
                                 button {

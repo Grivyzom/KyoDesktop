@@ -6,7 +6,7 @@ use ui::{
     load_downloads_dir, spawn_music_monitor, spawn_sidecar_service, terminate_sidecar, ActiveView,
     AppDownloadsDir, AppFont, AppTheme, AppThemeMode, ChatContainer, Dashboard, IsSettingsOpen,
     KyoCloud, MusicContext, ProjectsView, SettingsModal, SettingsTab, Sidebar, SidecarState,
-    ThemePreference, VaultView, Workspace,
+    TerminalView, ThemePreference, VaultView, Workspace,
 };
 
 
@@ -17,6 +17,12 @@ const MAIN_CSS: &str = include_str!("../assets/main.css");
 const CHAT_CSS: &str = include_str!("../../ui/assets/styling/chat.css");
 
 fn main() {
+    // Modo helper elevado de la terminal (relanzado vía UAC): puentea un ConPTY de administrador
+    // hacia la app por named pipes y nunca abre ventana.
+    if let Some(code) = ui::run_terminal_helper_if_requested() {
+        std::process::exit(code);
+    }
+
     #[cfg(feature = "desktop")]
     {
         // 1. Clear any corrupted window-state.json from Dioxus session cache
@@ -164,6 +170,7 @@ fn TitleBar() -> Element {
                         title: "Cerrar",
                         onclick: move |_| {
                             terminate_sidecar();
+                            ui::terminate_terminals();
                             dioxus::desktop::window().close();
                             std::thread::spawn(|| {
                                 std::process::exit(0);
@@ -206,6 +213,15 @@ fn App() -> Element {
     // Theme state: follows Windows 11 system theme by default, or explicit user override
     let app_theme_mode = use_context_provider(|| AppThemeMode(Signal::new(load_theme_mode())));
     let mut app_theme = use_context_provider(|| AppTheme(Signal::new(load_theme_preference())));
+    // La terminal se monta la primera vez que se visita y luego solo se oculta, para que las
+    // pestañas (y sus procesos) sigan vivas al cambiar de vista.
+    let mut terminal_mounted = use_signal(|| false);
+    let terminal_active = *active_view.read() == ActiveView::Terminal;
+    use_effect(move || {
+        if *active_view.read() == ActiveView::Terminal && !*terminal_mounted.peek() {
+            terminal_mounted.set(true);
+        }
+    });
     let is_dark = *app_theme.0.read();
     let theme_class = if is_dark { "dark" } else { "light" };
 
@@ -316,6 +332,14 @@ fn App() -> Element {
                         ActiveView::Projects => rsx! { ProjectsView {} },
                         ActiveView::Chat => rsx! { ChatContainer {} },
                         ActiveView::Vault => rsx! { VaultView {} },
+                        ActiveView::Terminal => rsx! {},
+                    }
+                    if terminal_active || *terminal_mounted.read() {
+                        div {
+                            class: "h-full w-full",
+                            style: if terminal_active { "display:block" } else { "display:none" },
+                            TerminalView {}
+                        }
                     }
                 }
             }
