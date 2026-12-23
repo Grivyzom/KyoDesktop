@@ -26,6 +26,7 @@ import (
 
 const (
 	defaultKyoServerURL = "https://kyo.grivyzom.com"
+	legacyKyoHost       = "kyo.broco.dev"
 	kyoSidecarVersion   = "0.1.0"
 	kyoSidecarUserAgent = "kyo-desktop/0.1.0"
 	dpapiPrefix         = "dpapi:v1:"
@@ -119,6 +120,10 @@ func normalizeKyoServerURL(raw string) (string, error) {
 	isLoopback := host == "localhost" || host == "127.0.0.1" || host == "::1"
 	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopback) {
 		return "", errors.New("el servidor debe usar https:// (http:// sólo para localhost)")
+	}
+	// Migración: cubre también los kyo-project.json ya vinculados y las variables de entorno.
+	if strings.EqualFold(u.Host, legacyKyoHost) {
+		return defaultKyoServerURL, nil
 	}
 	p := strings.TrimRight(u.Path, "/")
 	p = strings.TrimSuffix(p, "/api/v1")
