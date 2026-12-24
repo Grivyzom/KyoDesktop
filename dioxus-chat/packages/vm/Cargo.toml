@@ -1,6 +1,6 @@
 [package]
 name = "kyo-vm"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Motor de virtualización local y privado de Kyo Desktop (QEMU + WHPX)."
 
