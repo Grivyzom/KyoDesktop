@@ -39,3 +39,12 @@ pub use transfer_progress::*;
 pub mod music;
 pub use music::*;
 
+pub mod terminal_pty;
+pub use terminal_pty::*;
+
+pub mod vm_state;
+pub use vm_state::*;
+
+pub mod terminal;
+pub use terminal::*;
+

@@ -6,6 +6,7 @@ members = [
     "packages/desktop",
     "packages/mobile",
     "packages/api",
+    "packages/vm",
 ]
 
 [workspace.dependencies]
@@ -14,3 +15,4 @@ dioxus = { version = "0.7.1" }
 # workspace
 ui = { path = "packages/ui" }
 api = { path = "packages/api" }
+kyo-vm = { path = "packages/vm" }

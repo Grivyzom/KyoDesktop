@@ -92,6 +92,7 @@ pub fn Sidebar(props: SidebarProps) -> Element {
     let active_view = try_use_context::<Signal<ActiveView>>();
     let is_settings_open = try_use_context::<IsSettingsOpen>();
     let sidecar_state = try_use_context::<Signal<crate::sidecar::SidecarState>>();
+    let terminal_ctx = try_use_context::<crate::vm_state::TerminalContext>();
 
     // Conexión con Kyō Web: espacios/bóvedas sincronizados y contexto activo para nuevos chats
     let kyo_cloud = use_kyo_cloud();
@@ -300,6 +301,49 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                                         class: "text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30",
                                         title: "Modo Bóveda Local activo ({local_v_count} local)",
                                         "{local_v_count} local"
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Navigation Button: "Terminal"
+                    {
+                        let is_term_view = active_view.map(|av| *av.read() == ActiveView::Terminal).unwrap_or(false);
+                        let ubuntu_running = terminal_ctx
+                            .map(|tc| tc.ubuntu_status.read().is_running())
+                            .unwrap_or(false);
+                        rsx! {
+                            button {
+                                class: if is_term_view { "sidebar-btn-nav active justify-between" } else { "sidebar-btn-nav justify-between" },
+                                title: "Terminal Linux (Ubuntu Server) o Consola Local (CMD / PowerShell)",
+                                onclick: move |_| {
+                                    if let Some(mut s) = is_settings_open {
+                                        s.0.set(false);
+                                    }
+                                    if let Some(mut av) = active_view {
+                                        av.set(ActiveView::Terminal);
+                                    }
+                                },
+                                div {
+                                    class: "flex items-center gap-2.5",
+                                    svg {
+                                        class: "w-4 h-4 text-emerald-400 flex-none",
+                                        view_box: "0 0 24 24",
+                                        fill: "none",
+                                        stroke: "currentColor",
+                                        stroke_width: "2",
+                                        stroke_linecap: "round",
+                                        stroke_linejoin: "round",
+                                        polyline { points: "4 17 10 11 4 5" }
+                                        line { x1: "12", y1: "19", x2: "20", y2: "19" }
+                                    }
+                                    span { "Terminal" }
+                                }
+                                if ubuntu_running {
+                                    span {
+                                        class: "text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30",
+                                        "Ubuntu"
                                     }
                                 }
                             }

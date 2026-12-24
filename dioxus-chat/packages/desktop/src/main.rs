@@ -2,11 +2,12 @@
 
 use dioxus::prelude::*;
 use ui::{
-    detect_windows_theme_is_dark, load_font_family, load_theme_mode, load_theme_preference,
-    load_downloads_dir, spawn_music_monitor, spawn_sidecar_service, terminate_sidecar, ActiveView,
-    AppDownloadsDir, AppFont, AppTheme, AppThemeMode, ChatContainer, Dashboard, IsSettingsOpen,
-    KyoCloud, MusicContext, SettingsModal, SettingsTab, Sidebar, SidecarState, ThemePreference,
-    VaultView, Workspace,
+    detect_windows_theme_is_dark, load_downloads_dir, load_font_family, load_theme_mode,
+    load_theme_preference, shutdown_all_terminal_processes, spawn_music_monitor,
+    spawn_sidecar_service, terminate_sidecar, ActiveView, AppDownloadsDir, AppFont, AppTheme,
+    AppThemeMode, ChatContainer, Dashboard, IsSettingsOpen, KyoCloud, MusicContext, SettingsModal,
+    SettingsTab, Sidebar, SidecarState, Terminal, TerminalContext, ThemePreference, VaultView,
+    Workspace,
 };
 
 
@@ -163,6 +164,7 @@ fn TitleBar() -> Element {
                         class: "titlebar-btn titlebar-btn-close",
                         title: "Cerrar",
                         onclick: move |_| {
+                            shutdown_all_terminal_processes();
                             terminate_sidecar();
                             dioxus::desktop::window().close();
                             std::thread::spawn(|| {
@@ -202,6 +204,7 @@ fn App() -> Element {
     let _downloads_dir = use_context_provider(|| AppDownloadsDir(Signal::new(load_downloads_dir())));
     let sidecar_state = use_context_provider(|| Signal::new(SidecarState::default()));
     let music_ctx = use_context_provider(MusicContext::new);
+    let _terminal_ctx = use_context_provider(TerminalContext::new);
     let app_font = use_context_provider(|| AppFont(Signal::new(load_font_family())));
     // Theme state: follows Windows 11 system theme by default, or explicit user override
     let app_theme_mode = use_context_provider(|| AppThemeMode(Signal::new(load_theme_mode())));
@@ -315,6 +318,7 @@ fn App() -> Element {
                         ActiveView::Dashboard => rsx! { Dashboard {} },
                         ActiveView::Chat => rsx! { ChatContainer {} },
                         ActiveView::Vault => rsx! { VaultView {} },
+                        ActiveView::Terminal => rsx! { Terminal {} },
                     }
                 }
             }
