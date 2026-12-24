@@ -96,6 +96,7 @@ const {
   isLoggingIn,
   hasRefreshToken,
   accessExpiresAt,
+  storedTokenRejected,
   authMethod,
   accountInfo,
   availableProfiles,
@@ -128,6 +129,20 @@ const liveJwtValidation = computed<JwtValidationResult>(() => {
   }
   return parseAndValidateJwt(tokenDraft.value);
 });
+
+const isStoredTokenExpired = computed(() => {
+  if (!jwtToken.value) return false;
+  const oauthExpired = accessExpiresAt.value
+    ? Date.parse(accessExpiresAt.value) <= Date.now()
+    : false;
+  return oauthExpired || storedTokenRejected.value || Boolean(tokenValidation.value.isExpired);
+});
+
+// Si el token guardado venció, el campo queda vacío para indicar que hay que renovarlo.
+function syncTokenDraft() {
+  tokenDraft.value = isStoredTokenExpired.value ? '' : jwtToken.value;
+  if (isStoredTokenExpired.value) showManualToken.value = true;
+}
 
 async function loadSystemFonts() {
   try {
@@ -165,14 +180,12 @@ function selectFont(font: string) {
 
 onMounted(() => {
   initBridge();
-  tokenDraft.value = jwtToken.value;
+  syncTokenDraft();
   serverUrlDraft.value = serverUrl.value || DEFAULT_MCP_SERVER_URL;
   loadSystemFonts();
 });
 
-watch(jwtToken, (newVal) => {
-  tokenDraft.value = newVal;
-});
+watch([jwtToken, isStoredTokenExpired], syncTokenDraft);
 
 watch(serverUrl, (newVal) => {
   if (newVal) serverUrlDraft.value = newVal;
@@ -183,6 +196,14 @@ function handleResetUrl() {
 }
 
 async function handleSaveAndVerifyConnection() {
+  // No sobrescribir la sesión vencida con un campo vacío.
+  if (!tokenDraft.value && isStoredTokenExpired.value) {
+    saveFeedback.value = {
+      success: false,
+      message: 'El token expiró: pega uno nuevo o inicia sesión otra vez.',
+    };
+    return;
+  }
   isSavingConnection.value = true;
   saveFeedback.value = null;
 
@@ -1797,10 +1818,10 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
                 <button
-                  v-if="serverUrlDraft !== 'https://kyo.broco.dev'"
+                  v-if="serverUrlDraft !== 'https://kyo.grivyzom.com'"
                   type="button"
                   class="kyo-chip text-[11px] py-1 px-2 text-zinc-400 hover:text-zinc-200"
-                  title="Restablecer a https://kyo.broco.dev"
+                  title="Restablecer a https://kyo.grivyzom.com"
                   @click="handleResetUrl"
                 >
                   Restablecer Oficial
@@ -1815,7 +1836,7 @@ onBeforeUnmount(() => {
                   <input
                     v-model="serverUrlDraft"
                     type="url"
-                    placeholder="https://kyo.broco.dev"
+                    placeholder="https://kyo.grivyzom.com"
                     class="w-full text-xs font-mono pl-9 pr-3 py-2 rounded-xl bg-zinc-900 border text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-1 transition-colors"
                     :class="
                       liveUrlValidation.valid
@@ -1980,6 +2001,10 @@ onBeforeUnmount(() => {
                   <div v-if="liveJwtValidation.error && !liveJwtValidation.isExpired" class="text-rose-400 text-[11px]">
                     {{ liveJwtValidation.error }}
                   </div>
+                </div>
+
+                <div v-else-if="isStoredTokenExpired" class="text-[11px] text-rose-400 font-mono py-0.5">
+                  Tu token expiró. Renuévalo: pega uno nuevo o inicia sesión otra vez.
                 </div>
 
                 <div v-else class="text-[11px] text-zinc-500 font-mono py-0.5">

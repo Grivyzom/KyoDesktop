@@ -25,7 +25,8 @@ import (
 )
 
 const (
-	defaultKyoServerURL = "https://kyo.broco.dev"
+	defaultKyoServerURL = "https://kyo.grivyzom.com"
+	legacyKyoServerHost = "kyo.broco.dev"
 	kyoSidecarVersion   = "0.1.0"
 	kyoSidecarUserAgent = "kyo-desktop/0.1.0"
 	dpapiPrefix         = "dpapi:v1:"
@@ -152,7 +153,7 @@ func loadAccountSession(flagURL string) (desktopSession, error) {
 			if rt, ok := m["refresh_token"].(string); ok {
 				sess.RefreshToken = decryptDiskToken(rt)
 			}
-			if u, ok := m["server_url"].(string); ok && strings.TrimSpace(u) != "" {
+			if u, ok := m["server_url"].(string); ok && strings.TrimSpace(u) != "" && !strings.Contains(u, legacyKyoServerHost) {
 				sess.ServerURL = strings.TrimSpace(u)
 			}
 			if cid, ok := m["oauth_client_id"].(string); ok && strings.TrimSpace(cid) != "" {
@@ -178,7 +179,7 @@ func loadAccountSession(flagURL string) (desktopSession, error) {
 				sess.Token = cfg.AccessToken
 				sess.RefreshToken = cfg.RefreshToken
 				sess.ExpiresAt = cfg.ExpiresAt
-				if sess.ServerURL == "" {
+				if sess.ServerURL == "" && !strings.Contains(cfg.ServerURL, legacyKyoServerHost) {
 					sess.ServerURL = cfg.ServerURL
 				}
 				if sess.ClientID == "" {

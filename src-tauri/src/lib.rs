@@ -864,7 +864,10 @@ fn get_session_config() -> SessionConfig {
                         }
                     }
                     if let Some(url) = map.get("server_url").or_else(|| map.get("upstream")).and_then(|u| u.as_str()) {
-                        config.server_url = Some(url.to_string());
+                        // El dominio anterior se ignora: aplica el nuevo default.
+                        if !url.contains("kyo.broco.dev") {
+                            config.server_url = Some(url.to_string());
+                        }
                     }
                     if let Some(pid) = map.get("active_profile_id").and_then(|p| p.as_str()) {
                         config.active_profile_id = Some(pid.to_string());

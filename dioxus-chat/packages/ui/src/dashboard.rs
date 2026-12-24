@@ -12,15 +12,15 @@
 use dioxus::prelude::*;
 use crate::models::ActiveView;
 use crate::settings::{
-    analyze_token, load_auth_token, load_server_url,
+    analyze_token, is_stored_token_expired, load_auth_token, load_server_url, load_token_for_input,
     save_full_session_config, sanitize_token, shared_probe_client, validate_token_security,
 };
 use crate::sidecar::{SidecarConnectionStatus, SidecarState};
 
 const CHAT_CSS: &str = include_str!("../assets/styling/chat.css");
 
-pub(crate) const KYO_WEB_URL: &str = "https://kyo.broco.dev";
-pub(crate) const KYO_MCP_URL: &str = "https://kyo.broco.dev/mcp";
+pub(crate) const KYO_WEB_URL: &str = "https://kyo.grivyzom.com";
+pub(crate) const KYO_MCP_URL: &str = "https://kyo.grivyzom.com/mcp";
 
 // ── Iconos (trazos estilo Lucide, un único `path`) ──────────────────────────
 pub(crate) const ICON_CHECK: &str = "M20 6L9 17l-5-5";
@@ -417,7 +417,7 @@ pub async fn probe_kyo_backend(
             None
         };
         let detail = match server_desc {
-            Some(d) => format!("{d}. Si generaste un nuevo token en kyo.broco.dev, el token guardado en el equipo fue revocado. Actualiza tu Token Key pegando el actual."),
+            Some(d) => format!("{d}. Si generaste un nuevo token en kyo.grivyzom.com, el token guardado en el equipo fue revocado. Actualiza tu Token Key pegando el actual."),
             None => "Token de autenticación rechazado (HTTP 401 Unauthorized). Verifique que el Token Key sea el actual y no haya expirado.".to_string(),
         };
         return Err((detail, true, Some(status_code)));
@@ -581,11 +581,12 @@ pub fn Dashboard() -> Element {
     let mut active_context = cloud.active_context;
 
     // Estados del formulario y credenciales
-    let mut token_input = use_signal(load_auth_token);
+    let mut token_input = use_signal(load_token_for_input);
+    let mut token_expired = use_signal(is_stored_token_expired);
     let server_url_input = use_signal(load_server_url);
     let mut is_verifying = use_signal(|| false);
     let mut is_oauth_logging_in = use_signal(|| false);
-    let mut show_manual_token_box = use_signal(|| false);
+    let mut show_manual_token_box = use_signal(is_stored_token_expired);
     let mut last_error_msg = use_signal(|| Option::<String>::None);
     let flash_msg = use_signal(|| Option::<String>::None);
     let mut show_credentials = use_signal(|| false);
@@ -639,6 +640,7 @@ pub fn Dashboard() -> Element {
             let ok = match probe_res {
                 Ok((lat, acc)) => {
                     t_input.set(token_for_probe.clone());
+                    token_expired.set(false);
                     conn_sig.set(ConnectionStatus::Connected {
                         latency_ms: lat,
                         server_url: raw_url.clone(),
@@ -655,6 +657,12 @@ pub fn Dashboard() -> Element {
                     true
                 }
                 Err((err, is_auth, code)) => {
+                    // Token guardado rechazado aun tras intentar renovarlo: vaciar el campo.
+                    if code == Some(401) && token_for_probe == load_auth_token() {
+                        t_input.set(String::new());
+                        token_expired.set(true);
+                        show_manual_token_box.set(true);
+                    }
                     conn_sig.set(ConnectionStatus::Error {
                         message: err,
                         is_auth_error: is_auth,
@@ -686,12 +694,25 @@ pub fn Dashboard() -> Element {
         let is_idle = matches!(*connection_status.peek(), ConnectionStatus::Disconnected);
         if has_token && is_idle {
             run_probe(None);
+        } else if is_idle && is_stored_token_expired() && crate::settings::load_refresh_token().is_some() {
+            let mut probe = run_probe;
+            spawn(async move {
+                let Ok((_, fresh)) = crate::oauth::ensure_fresh_account_token(false).await else {
+                    return;
+                };
+                if !is_stored_token_expired() {
+                    token_input.set(fresh);
+                    token_expired.set(false);
+                    probe(None);
+                }
+            });
         }
     });
 
     // Acción: Desconectar, revocar OAuth (best effort) y limpiar credenciales
     let mut handle_disconnect = move || {
         token_input.set(String::new());
+        token_expired.set(false);
         connection_status.set(ConnectionStatus::Disconnected);
         active_context.set(None);
         last_error_msg.set(None);
@@ -1230,6 +1251,10 @@ pub fn Dashboard() -> Element {
                                             }
                                         }
 
+                                        if *token_expired.read() && !has_token {
+                                            p { class: "dk-field-error", "Tu token expiró. Renuévalo: inicia sesión de nuevo o pega un token nuevo." }
+                                        }
+
                                         if let Some(err) = last_error_msg.read().as_ref() {
                                             if !manual_open {
                                                 p { class: "dk-field-error", "{err}" }
@@ -1425,7 +1450,7 @@ fn CredentialFields(
                             }
                         }
                     }
-                    p { class: "dk-muted", "Predeterminado: https://kyo.broco.dev. Cámbialo solo para una instancia local o de desarrollo." }
+                    p { class: "dk-muted", "Predeterminado: https://kyo.grivyzom.com. Cámbialo solo para una instancia local o de desarrollo." }
                 }
             }
         }
