@@ -156,7 +156,7 @@ export function validateServerUrl(rawUrl: string): UrlValidationResult {
     return {
       valid: false,
       normalizedUrl: '',
-      error: 'Formato de URL no válido (ej: https://kyo.broco.dev).',
+      error: 'Formato de URL no válido (ej: https://kyo.grivyzom.com).',
     };
   }
 

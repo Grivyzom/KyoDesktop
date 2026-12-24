@@ -72,3 +72,17 @@ func TestFindPendingEditID(t *testing.T) {
 		t.Fatalf("expected empty after space update, got %q", got)
 	}
 }
+
+func TestNormalizeMigratesLegacyDomain(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://kyo.broco.dev":              defaultKyoServerURL,
+		"https://kyo.broco.dev/api/v1/":      defaultKyoServerURL,
+		"https://kyo.grivyzom.com/":          defaultKyoServerURL,
+		"https://kyo.broco.dev.evil.example": "https://kyo.broco.dev.evil.example",
+	} {
+		got, err := normalizeKyoServerURL(in)
+		if err != nil || got != want {
+			t.Errorf("normalizeKyoServerURL(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}

@@ -25,7 +25,8 @@ import (
 )
 
 const (
-	defaultKyoServerURL = "https://kyo.broco.dev"
+	defaultKyoServerURL = "https://kyo.grivyzom.com"
+	legacyKyoHost       = "kyo.broco.dev"
 	kyoSidecarVersion   = "0.1.0"
 	kyoSidecarUserAgent = "kyo-desktop/0.1.0"
 	dpapiPrefix         = "dpapi:v1:"
@@ -120,6 +121,10 @@ func normalizeKyoServerURL(raw string) (string, error) {
 	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopback) {
 		return "", errors.New("el servidor debe usar https:// (http:// sólo para localhost)")
 	}
+	// Migración: cubre también los kyo-project.json ya vinculados y las variables de entorno.
+	if strings.EqualFold(u.Host, legacyKyoHost) {
+		return defaultKyoServerURL, nil
+	}
 	p := strings.TrimRight(u.Path, "/")
 	p = strings.TrimSuffix(p, "/api/v1")
 	return fmt.Sprintf("%s://%s%s", u.Scheme, u.Host, p), nil
@@ -153,7 +158,8 @@ func loadAccountSession(flagURL string) (desktopSession, error) {
 				sess.RefreshToken = decryptDiskToken(rt)
 			}
 			if u, ok := m["server_url"].(string); ok && strings.TrimSpace(u) != "" {
-				sess.ServerURL = strings.TrimSpace(u)
+				// Migración: el dominio antiguo kyo.broco.dev pasó a kyo.grivyzom.com
+				sess.ServerURL = strings.ReplaceAll(strings.TrimSpace(u), "kyo.broco.dev", "kyo.grivyzom.com")
 			}
 			if cid, ok := m["oauth_client_id"].(string); ok && strings.TrimSpace(cid) != "" {
 				sess.ClientID = strings.TrimSpace(cid)
@@ -179,7 +185,7 @@ func loadAccountSession(flagURL string) (desktopSession, error) {
 				sess.RefreshToken = cfg.RefreshToken
 				sess.ExpiresAt = cfg.ExpiresAt
 				if sess.ServerURL == "" {
-					sess.ServerURL = cfg.ServerURL
+					sess.ServerURL = strings.ReplaceAll(cfg.ServerURL, "kyo.broco.dev", "kyo.grivyzom.com")
 				}
 				if sess.ClientID == "" {
 					sess.ClientID = "kyo-cli"

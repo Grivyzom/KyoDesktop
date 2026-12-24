@@ -1797,10 +1797,10 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
                 <button
-                  v-if="serverUrlDraft !== 'https://kyo.broco.dev'"
+                  v-if="serverUrlDraft !== 'https://kyo.grivyzom.com'"
                   type="button"
                   class="kyo-chip text-[11px] py-1 px-2 text-zinc-400 hover:text-zinc-200"
-                  title="Restablecer a https://kyo.broco.dev"
+                  title="Restablecer a https://kyo.grivyzom.com"
                   @click="handleResetUrl"
                 >
                   Restablecer Oficial
@@ -1815,7 +1815,7 @@ onBeforeUnmount(() => {
                   <input
                     v-model="serverUrlDraft"
                     type="url"
-                    placeholder="https://kyo.broco.dev"
+                    placeholder="https://kyo.grivyzom.com"
                     class="w-full text-xs font-mono pl-9 pr-3 py-2 rounded-xl bg-zinc-900 border text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-1 transition-colors"
                     :class="
                       liveUrlValidation.valid
