@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 dioxus = { workspace = true }
 api = { workspace = true }
+kyo-vm = { workspace = true }
 tokio = { version = "1", features = ["time", "sync", "fs", "process", "io-util", "macros"] }
 reqwest = { version = "0.12", features = ["json", "stream"] }
 futures-util = "0.3"

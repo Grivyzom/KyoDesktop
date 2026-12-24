@@ -13,6 +13,8 @@ pub enum ActiveView {
     Chat,
     Vault,
     Terminal,
+    /// Consola de la VM Ubuntu Server local.
+    Server,
 }
 
 /// Representa un espacio de trabajo que agrupa conversaciones y fuentes de contexto.

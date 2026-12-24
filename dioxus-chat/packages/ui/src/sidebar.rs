@@ -101,6 +101,7 @@ pub fn Sidebar(props: SidebarProps) -> Element {
     let active_view = try_use_context::<Signal<ActiveView>>();
     let is_settings_open = try_use_context::<IsSettingsOpen>();
     let sidecar_state = try_use_context::<Signal<crate::sidecar::SidecarState>>();
+    let terminal_ctx = try_use_context::<crate::vm_state::TerminalContext>();
 
     // Conexión con Kyō Web: espacios/bóvedas sincronizados y contexto activo para nuevos chats
     let kyo_cloud = use_kyo_cloud();
@@ -426,6 +427,37 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                                         line { x1: "13", y1: "15", x2: "17", y2: "15" }
                                     }
                                     span { class: "sb-vgroup-label", "Terminal" }
+                                }
+
+                                button {
+                                    class: if current_view == Some(ActiveView::Server) { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
+                                    aria_current: if current_view == Some(ActiveView::Server) { "page" } else { "false" },
+                                    title: "Ubuntu Server local (máquina virtual)",
+                                    onclick: move |_| {
+                                        if let Some(mut s) = is_settings_open {
+                                            s.0.set(false);
+                                        }
+                                        if let Some(mut av) = active_view {
+                                            av.set(ActiveView::Server);
+                                        }
+                                    },
+                                    svg {
+                                        class: "sb-vgroup-icon",
+                                        view_box: "0 0 24 24",
+                                        fill: "none",
+                                        stroke: "currentColor",
+                                        stroke_width: "2",
+                                        stroke_linecap: "round",
+                                        stroke_linejoin: "round",
+                                        rect { x: "3", y: "4", width: "18", height: "7", rx: "2" }
+                                        rect { x: "3", y: "13", width: "18", height: "7", rx: "2" }
+                                        line { x1: "7", y1: "7.5", x2: "7.01", y2: "7.5" }
+                                        line { x1: "7", y1: "16.5", x2: "7.01", y2: "16.5" }
+                                    }
+                                    span { class: "sb-vgroup-label", "Servidor Ubuntu" }
+                                    if terminal_ctx.map(|tc| tc.ubuntu_status.read().is_running()).unwrap_or(false) {
+                                        span { class: "sb-count", "ON" }
+                                    }
                                 }
 
                                 button {

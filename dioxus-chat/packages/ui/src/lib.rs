@@ -70,3 +70,13 @@ pub fn run_terminal_helper_if_requested() -> Option<i32> {
 pub fn terminate_terminals() {
     terminal_backend::close_all_sessions();
 }
+
+pub mod terminal_pty;
+pub use terminal_pty::*;
+
+pub mod vm_state;
+pub use vm_state::*;
+
+pub mod server_terminal;
+pub use server_terminal::ServerTerminal;
+

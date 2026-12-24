@@ -202,7 +202,7 @@ Write-Info "Componentes seleccionados: $($componentsToBuild -join ', ')"
 
 # --- 2. Detencion Segura de Procesos Activos (Evitar bloqueos en Windows) ---
 if (-not $NoKill) {
-    $targetProcessNames = @('Kyo-agent', 'desktop', 'go-server', 'tauri-app')
+    $targetProcessNames = @('Kyo-agent', 'desktop', 'go-server', 'tauri-app', 'tauri_app')
     $activeProcs = Get-Process -Name $targetProcessNames -ErrorAction SilentlyContinue
 
     if ($activeProcs) {
@@ -453,7 +453,7 @@ if ($buildTauri) {
     Push-Location $frontendDir
     try {
         # Asegurar detencion de procesos que pudieran bloquear la actualizacion de Kyo-agent.exe
-        $targetProcsBeforeTauri = Get-Process -Name @('Kyo-agent', 'tauri-app', 'desktop', 'go-server') -ErrorAction SilentlyContinue
+        $targetProcsBeforeTauri = Get-Process -Name @('Kyo-agent', 'tauri-app', 'tauri_app', 'desktop', 'go-server') -ErrorAction SilentlyContinue
         if ($targetProcsBeforeTauri) {
             foreach ($proc in $targetProcsBeforeTauri) {
                 Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
@@ -463,6 +463,7 @@ if ($buildTauri) {
 
         $kyoExe = Join-Path $tauriDir "target\$buildTarget\Kyo-agent.exe"
         $kyoExeAlt = Join-Path $tauriDir "target\$buildTarget\tauri-app.exe"
+        $kyoExeDeps = Join-Path $tauriDir "target\$buildTarget\deps\tauri_app.exe"
 
         # Liberar el destino previo para prevenir bloqueos de 'rename' en Windows (os error 5)
         if (Test-Path $kyoExe) {
@@ -477,10 +478,25 @@ if ($buildTauri) {
             $tauriArgs += "--debug"
         }
 
+        # Evitar doble compilacion del frontend si [2/4] ya construyo dist/
+        $tauriOverrideCfg = $null
+        if ($buildFrontend) {
+            $tauriOverrideCfg = Join-Path ([System.IO.Path]::GetTempPath()) "kyo-tauri-nobuild-$PID.json"
+            [System.IO.File]::WriteAllText($tauriOverrideCfg, '{"build":{"beforeBuildCommand":""}}')
+            $tauriArgs += @("--config", $tauriOverrideCfg)
+        }
+
         Write-Info "$pmCmd $($tauriArgs -join ' ')"
+        Write-Info "Compilando Tauri Host ($buildTarget)..."
         $buildStartTime = [System.DateTime]::UtcNow.AddSeconds(-2)
-        & $pmCmd @tauriArgs
-        $tauriExitCode = $LASTEXITCODE
+        try {
+            & $pmCmd @tauriArgs
+            $tauriExitCode = $LASTEXITCODE
+        } finally {
+            if ($tauriOverrideCfg -and (Test-Path $tauriOverrideCfg)) {
+                Remove-Item -Path $tauriOverrideCfg -Force -ErrorAction SilentlyContinue
+            }
+        }
 
         # Si tauri build fallo unicamente por el rename de Windows, intentar recuperacion con tauri-app.exe
         if ($tauriExitCode -ne 0) {
@@ -505,6 +521,11 @@ if ($buildTauri) {
             Copy-Item -Path $kyoExeAlt -Destination $kyoExe -Force
         } elseif ((Test-Path $kyoExeAlt) -and (Test-Path $kyoExe) -and ((Get-Item $kyoExeAlt).LastWriteTime -gt (Get-Item $kyoExe).LastWriteTime)) {
             Copy-Item -Path $kyoExeAlt -Destination $kyoExe -Force
+        } elseif (-not (Test-Path $kyoExe) -and (Test-Path $kyoExeDeps)) {
+            $depsItem = Get-Item $kyoExeDeps
+            if ($depsItem.LastWriteTimeUtc -ge $buildStartTime) {
+                Copy-Item -Path $kyoExeDeps -Destination $kyoExe -Force
+            }
         }
 
         if (-not (Test-Path $kyoExe)) {
