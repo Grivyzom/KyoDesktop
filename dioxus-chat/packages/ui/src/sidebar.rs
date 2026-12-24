@@ -288,6 +288,10 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                         let is_dash = current_view == Some(ActiveView::Dashboard);
                         let is_projects_view = current_view == Some(ActiveView::Projects);
                         let is_vault_view = current_view == Some(ActiveView::Vault);
+                        let is_modules_view = current_view == Some(ActiveView::Modules);
+                        let (modules_installed, modules_busy) = try_use_context::<crate::dev_modules::DevModulesState>()
+                            .map(|s| (s.installed_count(), s.job.read().is_some()))
+                            .unwrap_or((0, false));
                         let linked_count = crate::kyo_cli::list_registered_roots().len();
                         let local_v_count = crate::vault::load_local_vault_records().len();
                         rsx! {
@@ -349,6 +353,27 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                                     span { class: "sb-vgroup-label", "Proyectos & CLI" }
                                     if linked_count > 0 {
                                         span { class: "sb-count", "{linked_count}" }
+                                    }
+                                }
+
+                                button {
+                                    class: if is_modules_view { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
+                                    aria_current: if is_modules_view { "page" } else { "false" },
+                                    title: "Instalar Docker, Rust, Go, Node, Figma, Notion y otros módulos de desarrollo",
+                                    onclick: move |_| {
+                                        if let Some(mut s) = is_settings_open {
+                                            s.0.set(false);
+                                        }
+                                        if let Some(mut av) = active_view {
+                                            av.set(ActiveView::Modules);
+                                        }
+                                    },
+                                    Icon { d: crate::modules_view::ICON_PACKAGE, class: "sb-vgroup-icon" }
+                                    span { class: "sb-vgroup-label", "Módulos" }
+                                    if modules_busy {
+                                        span { class: "md-spinner", title: "Instalación en curso" }
+                                    } else if modules_installed > 0 {
+                                        span { class: "sb-count", "{modules_installed}" }
                                     }
                                 }
 
