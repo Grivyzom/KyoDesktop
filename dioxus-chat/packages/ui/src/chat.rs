@@ -402,86 +402,60 @@ pub fn ChatContainer() -> Element {
         }
 
         div {
-            class: "flex flex-col h-full w-full bg-zinc-950 text-zinc-100 antialiased font-sans selection:bg-indigo-500 selection:text-white",
+            class: "ch-root",
 
             // Top Navigation / Agent Control Bar
             header {
-                class: "flex-none h-14 border-b border-zinc-800/80 bg-zinc-900/60 backdrop-blur-md px-6 flex items-center justify-between z-10",
+                class: "dk-topbar",
                 div {
                     class: "flex items-center gap-3",
                     div {
-                        class: "relative flex items-center justify-center w-8 h-8 rounded-lg bg-gradient-to-tr from-indigo-600 to-violet-500 text-white shadow-md shadow-indigo-500/20",
+                        class: "dk-topbar-icon",
                         svg {
-                            class: "w-4 h-4 fill-none stroke-current stroke-2",
+                            class: "dk-ic fill-none stroke-current stroke-2",
                             view_box: "0 0 24 24",
-                            path { d: "M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83" }
+                            stroke_linecap: "round",
+                            stroke_linejoin: "round",
+                            path { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }
                         }
                     }
-                    div {
-                        div { class: "flex items-center gap-2",
-                            span { class: "font-semibold text-sm tracking-tight text-zinc-100", "Antigravity Agent" }
-                            span { class: "px-2 py-0.5 text-[10px] font-medium tracking-wide bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 rounded-full", "Dioxus 0.6+" }
+                    h1 { class: "dk-topbar-title", "Chat con Kyō" }
+                    if *is_generating.read() {
+                        span {
+                            class: "dk-status-pill dk-status-info",
+                            span { class: "dk-dot dk-dot-current animate-pulse" }
+                            "Respondiendo…"
                         }
-                        span { class: "text-[11px] text-zinc-400 font-mono", "Rust 2024 Engine • Local Memory Active" }
                     }
                 }
 
                 div {
-                    class: "flex items-center gap-2",
+                    class: "ch-header-actions",
                     if let Some(mut av) = active_view {
-                        button {
-                            class: "chat-header-btn flex items-center gap-1.5",
-                            title: "Ir al Panel de control",
-                            onclick: move |_| {
-                                av.set(crate::models::ActiveView::Dashboard);
-                            },
-                            svg {
-                                class: "w-3.5 h-3.5 text-indigo-400",
-                                view_box: "0 0 24 24",
-                                fill: "none",
-                                stroke: "currentColor",
-                                stroke_width: "2",
-                                stroke_linecap: "round",
-                                stroke_linejoin: "round",
-                                rect { x: "3", y: "3", width: "7", height: "7", rx: "1" }
-                                rect { x: "14", y: "3", width: "7", height: "7", rx: "1" }
-                                rect { x: "14", y: "14", width: "7", height: "7", rx: "1" }
-                                rect { x: "3", y: "14", width: "7", height: "7", rx: "1" }
-                            }
-                            span { "Panel de control" }
-                        }
-                        button {
-                            class: "chat-header-btn flex items-center gap-1.5",
-                            title: "Explorar Bóveda activa",
-                            onclick: move |_| {
-                                av.set(crate::models::ActiveView::Vault);
-                            },
-                            svg {
-                                class: "w-3.5 h-3.5 text-amber-400",
-                                view_box: "0 0 24 24",
-                                fill: "none",
-                                stroke: "currentColor",
-                                stroke_width: "2",
-                                stroke_linecap: "round",
-                                stroke_linejoin: "round",
-                                path { d: "M21 8v13H3V8M1 3h22v5H1zM10 12h4" }
-                            }
-                            span { "Bóveda" }
-                        }
-                    }
-                    if *is_generating.read() {
                         div {
-                            class: "flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-950/60 border border-indigo-700/50 text-indigo-300 text-xs",
-                            span { class: "w-2 h-2 rounded-full bg-indigo-400 animate-ping" }
-                            span { class: "font-mono text-[11px]", "Streaming tokens..." }
+                            class: "sb-connected",
+                            button {
+                                class: "sb-connected-item ch-nav-btn",
+                                title: "Ir al Panel de control",
+                                onclick: move |_| av.set(crate::models::ActiveView::Dashboard),
+                                "Panel de control"
+                            }
+                            button {
+                                class: "sb-connected-item ch-nav-btn",
+                                title: "Explorar Bóveda activa",
+                                onclick: move |_| av.set(crate::models::ActiveView::Vault),
+                                "Bóveda"
+                            }
                         }
                     }
-                    button {
-                        class: "chat-header-btn",
-                        onclick: move |_| {
-                            messages.write().clear();
-                        },
-                        "Clear Chat"
+                    if !messages.read().is_empty() {
+                        button {
+                            class: "chat-header-btn ch-nav-btn",
+                            onclick: move |_| {
+                                messages.write().clear();
+                            },
+                            "Limpiar chat"
+                        }
                     }
                 }
             }
@@ -525,32 +499,23 @@ pub fn MessageList(
     rsx! {
         main {
             id: "chat-scroll-container",
-            class: "flex-1 overflow-y-auto px-4 md:px-8 py-6 space-y-6 scroll-smooth",
+            class: "ch-scroll",
 
             if msgs.is_empty() {
                 div {
-                    class: "flex flex-col items-center justify-center h-full min-h-[360px] text-center max-w-md mx-auto space-y-4",
-                    div {
-                        class: "p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-inner",
-                        svg {
-                            class: "w-8 h-8 text-zinc-500 mx-auto fill-none stroke-current stroke-1.5",
-                            view_box: "0 0 24 24",
-                            path { d: "M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" }
-                        }
-                    }
-                    h3 { class: "text-base font-medium text-zinc-200", "No conversation history" }
-                    p { class: "text-xs text-zinc-400 leading-relaxed",
-                        "Send a message below to begin interacting with the agent. Type "
-                        code { class: "text-indigo-400 bg-zinc-800 px-1 py-0.5 rounded", "/error" }
-                        " to test resilience and error fallback recovery."
-                    }
+                    class: "ch-empty",
+                    h2 { "¿En qué trabajamos hoy?" }
+                    p { "Pregunta sobre tus espacios y bóvedas, pide código o dicta tu mensaje con el micrófono." }
                 }
             } else {
-                for message in msgs.iter() {
-                    MessageBubble {
-                        key: "{message.id}",
-                        message: message.clone(),
-                        on_retry: move |id| on_retry.call(id),
+                div {
+                    class: "ch-column ch-thread",
+                    for message in msgs.iter() {
+                        MessageBubble {
+                            key: "{message.id}",
+                            message: message.clone(),
+                            on_retry: move |id| on_retry.call(id),
+                        }
                     }
                 }
             }
@@ -592,118 +557,70 @@ pub fn MessageBubble(
 
         Role::User => rsx! {
             div {
-                class: "flex justify-end gap-3 max-w-4xl ml-auto group",
-                div {
-                    class: "flex flex-col items-end max-w-[80%]",
-                    div {
-                        class: "relative px-4 py-3 rounded-2xl rounded-tr-sm bg-gradient-to-br from-indigo-600 to-indigo-700 text-white shadow-md text-sm leading-relaxed whitespace-pre-wrap select-text",
-                        "{message.content}"
-                    }
-                    span {
-                        class: "mt-1 text-[10px] font-mono text-zinc-500 pr-1",
-                        "{message.formatted_time()}"
-                    }
-                }
-                // User Avatar
-                div {
-                    class: "flex-none w-8 h-8 rounded-full bg-zinc-700 border border-zinc-600 flex items-center justify-center text-xs font-semibold text-zinc-200 shadow-sm",
-                    "U"
-                }
+                class: "ch-user",
+                div { class: "ch-user-bubble", "{message.content}" }
+                span { class: "ch-time", "{message.formatted_time()}" }
             }
         },
 
         Role::Assistant => rsx! {
             div {
-                class: "flex justify-start gap-3 max-w-4xl mr-auto group",
-                // Agent Avatar
-                div {
-                    class: "flex-none w-8 h-8 rounded-lg bg-zinc-900 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shadow-sm shadow-indigo-950/40",
-                    svg {
-                        class: "w-4 h-4 fill-none stroke-current stroke-2",
-                        view_box: "0 0 24 24",
-                        path { d: "M12 2a10 10 0 0110 10c0 5.523-4.477 10-10 10S2 17.523 2 12A10 10 0 0112 2z" }
-                        path { d: "M12 6v6l4 2" }
+                class: "ch-assistant",
+
+                // Tool Calls Section (if any were invoked)
+                for tool in message.tool_calls.iter() {
+                    ToolCallBadge {
+                        key: "{tool.id}",
+                        tool: tool.clone(),
                     }
                 }
 
-                div {
-                    class: "flex flex-col items-start max-w-[85%] space-y-2",
-
-                    // Tool Calls Section (if any were invoked)
-                    if !message.tool_calls.is_empty() {
-                        div {
-                            class: "w-full space-y-1.5",
-                            for tool in message.tool_calls.iter() {
-                                ToolCallBadge {
-                                    key: "{tool.id}",
-                                    tool: tool.clone(),
-                                }
-                            }
-                        }
-                    }
-
-                    // Main Content Card
+                // Content or Streaming State
+                if message.content.is_empty() && message.status == MessageStatus::Streaming {
                     div {
-                        class: "w-full px-4 py-3 rounded-2xl rounded-tl-sm bg-zinc-900/90 border border-zinc-800 text-zinc-200 text-sm leading-relaxed shadow-sm",
-
-                        // Content or Streaming State
-                        if message.content.is_empty() && message.status == MessageStatus::Streaming {
-                            div {
-                                class: "flex items-center gap-2 text-zinc-400 italic text-xs py-1",
-                                span { class: "w-1.5 h-1.5 rounded-full bg-indigo-400 animate-bounce" }
-                                span { class: "w-1.5 h-1.5 rounded-full bg-indigo-400 animate-bounce [animation-delay:0.2s]" }
-                                span { class: "w-1.5 h-1.5 rounded-full bg-indigo-400 animate-bounce [animation-delay:0.4s]" }
-                                span { "Agent is thinking and preparing tokens..." }
-                            }
-                        } else {
-                            FormattedMessageContent {
-                                content: message.content.clone(),
-                                is_streaming: message.status == MessageStatus::Streaming,
-                            }
-                        }
-
-                        // Error Resilience Banner
-                        if let MessageStatus::Error(err_msg) = &message.status {
-                            div {
-                                class: "mt-3 p-3 rounded-xl bg-red-950/50 border border-red-800/60 text-red-300 text-xs flex flex-col gap-2",
-                                div {
-                                    class: "flex items-center gap-2 font-medium",
-                                    svg {
-                                        class: "w-4 h-4 text-red-400 flex-none fill-none stroke-current stroke-2",
-                                        view_box: "0 0 24 24",
-                                        circle { cx: "12", cy: "12", r: "10" }
-                                        line { x1: "12", y1: "8", x2: "12", y2: "12" }
-                                        line { x1: "12", y1: "16", x2: "12.01", y2: "16" }
-                                    }
-                                    span { "Generation interrupted" }
-                                }
-                                p { class: "text-red-400/90 pl-6 leading-normal font-mono text-[11px]", "{err_msg}" }
-                                div {
-                                    class: "pl-6 pt-1",
-                                    button {
-                                        class: "inline-flex items-center gap-1 px-2.5 py-1 bg-red-900/60 hover:bg-red-800/80 text-red-200 border border-red-700/50 rounded-lg text-xs font-medium transition-colors",
-                                        onclick: {
-                                            let id = message.id.clone();
-                                            move |_| on_retry.call(id.clone())
-                                        },
-                                        svg {
-                                            class: "w-3 h-3 fill-none stroke-current stroke-2",
-                                            view_box: "0 0 24 24",
-                                            path { d: "M1 4v6h6M23 20v-6h-6" }
-                                            path { d: "M20.49 9A9 9 0 005.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 013.51 15" }
-                                        }
-                                        "Retry Query"
-                                    }
-                                }
-                            }
-                        }
+                        class: "ch-thinking",
+                        span { class: "dk-dot dk-dot-info animate-pulse" }
+                        "Kyō está pensando…"
                     }
-
-                    span {
-                        class: "text-[10px] font-mono text-zinc-500 pl-1",
-                        "{message.formatted_time()}"
+                } else if !message.content.is_empty() {
+                    div {
+                        class: "ch-assistant-body",
+                        FormattedMessageContent {
+                            content: message.content.clone(),
+                            is_streaming: message.status == MessageStatus::Streaming,
+                        }
                     }
                 }
+
+                // Error Resilience Banner
+                if let MessageStatus::Error(err_msg) = &message.status {
+                    div {
+                        class: "ch-error",
+                        svg {
+                            class: "dk-ic fill-none stroke-current stroke-2",
+                            view_box: "0 0 24 24",
+                            stroke_linecap: "round",
+                            circle { cx: "12", cy: "12", r: "10" }
+                            line { x1: "12", y1: "8", x2: "12", y2: "12" }
+                            line { x1: "12", y1: "16", x2: "12.01", y2: "16" }
+                        }
+                        div {
+                            class: "ch-error-body",
+                            span { class: "ch-error-title", "No se pudo completar la respuesta" }
+                            p { class: "ch-error-detail", "{err_msg}" }
+                            button {
+                                class: "dk-btn dk-btn-secondary dk-btn-sm",
+                                onclick: {
+                                    let id = message.id.clone();
+                                    move |_| on_retry.call(id.clone())
+                                },
+                                "Reintentar"
+                            }
+                        }
+                    }
+                }
+
+                span { class: "ch-time", "{message.formatted_time()}" }
             }
         }
     }
@@ -728,7 +645,7 @@ pub fn ToolCallBadge(tool: ToolCall) -> Element {
                     class: "flex items-center gap-2",
                     span {
                         class: "px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 text-[10px] font-semibold uppercase tracking-wider",
-                        "Tool"
+                        "Herramienta"
                     }
                     span { class: "text-zinc-200 font-semibold", "{tool.name}" }
                 }
@@ -737,12 +654,12 @@ pub fn ToolCallBadge(tool: ToolCall) -> Element {
                     if tool.output.is_some() {
                         span { class: "text-emerald-400 flex items-center gap-1",
                             span { class: "w-1.5 h-1.5 rounded-full bg-emerald-400" }
-                            "Success"
+                            "Completado"
                         }
                     } else {
                         span { class: "text-indigo-400 flex items-center gap-1",
                             span { class: "w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse" }
-                            "Running..."
+                            "Ejecutando…"
                         }
                     }
                     span { class: "transform transition-transform text-zinc-500",
@@ -755,12 +672,12 @@ pub fn ToolCallBadge(tool: ToolCall) -> Element {
                 div {
                     class: "p-3 bg-zinc-950/70 border-t border-zinc-800/60 space-y-2 font-mono text-[11px]",
                     div {
-                        span { class: "text-zinc-500 block mb-1 font-sans text-[10px] uppercase font-bold tracking-wider", "Arguments" }
+                        span { class: "text-zinc-500 block mb-1 font-sans text-[10px] uppercase font-bold tracking-wider", "Argumentos" }
                         pre { class: "p-2 rounded-lg bg-zinc-900 text-zinc-300 overflow-x-auto border border-zinc-800", "{tool.args}" }
                     }
                     if let Some(output) = &tool.output {
                         div {
-                            span { class: "text-zinc-500 block mb-1 font-sans text-[10px] uppercase font-bold tracking-wider", "Result Output" }
+                            span { class: "text-zinc-500 block mb-1 font-sans text-[10px] uppercase font-bold tracking-wider", "Resultado" }
                             pre { class: "p-2 rounded-lg bg-zinc-900 text-emerald-400 overflow-x-auto border border-zinc-800", "{output}" }
                         }
                     }
@@ -773,6 +690,38 @@ pub fn ToolCallBadge(tool: ToolCall) -> Element {
 // ============================================================================
 // 6. FORMATTED MESSAGE CONTENT & STREAMING CURSOR
 // ============================================================================
+
+/// Splits text on `**` pairs into `(is_bold, text)` runs. An unclosed marker
+/// (common mid-stream) is kept as literal text.
+fn split_bold(text: &str) -> Vec<(bool, String)> {
+    let parts: Vec<&str> = text.split("**").collect();
+    let last = parts.len() - 1;
+    parts
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| !p.is_empty() || (i % 2 == 1 && *i == last))
+        .map(|(i, p)| match (i % 2 == 1, i == last) {
+            (true, false) => (true, p.to_string()),
+            (true, true) => (false, format!("**{p}")),
+            _ => (false, p.to_string()),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::split_bold;
+
+    #[test]
+    fn splits_bold_and_keeps_unclosed_marker() {
+        assert_eq!(
+            split_bold("a **b** c"),
+            vec![(false, "a ".into()), (true, "b".into()), (false, " c".into())]
+        );
+        assert_eq!(split_bold("a **b"), vec![(false, "a ".into()), (false, "**b".into())]);
+        assert_eq!(split_bold(""), vec![]);
+    }
+}
 
 /// Renders text with basic code block awareness and an active streaming pulse cursor.
 #[component]
@@ -803,7 +752,6 @@ pub fn FormattedMessageContent(content: String, is_streaming: bool) -> Element {
                                 div {
                                     class: "px-3 py-1.5 bg-zinc-900/90 border-b border-zinc-800 flex justify-between items-center text-zinc-400 text-[11px]",
                                     span { "{lang}" }
-                                    span { class: "text-[10px] uppercase tracking-wider text-zinc-500", "Code Snippet" }
                                 }
                                 pre {
                                     class: "p-3 overflow-x-auto text-zinc-200 leading-normal",
@@ -815,7 +763,13 @@ pub fn FormattedMessageContent(content: String, is_streaming: bool) -> Element {
                 } else {
                     // Normal text segment
                     span {
-                        "{part}"
+                        for (i, (bold, text)) in split_bold(part).into_iter().enumerate() {
+                            if bold {
+                                strong { key: "{i}", "{text}" }
+                            } else {
+                                span { key: "{i}", "{text}" }
+                            }
+                        }
                     }
                 }
             }
@@ -861,9 +815,9 @@ pub fn ChatInput(
 
     rsx! {
         footer {
-            class: "flex-none p-4 md:p-6 bg-zinc-950 border-t border-zinc-800/80",
+            class: "ch-dock",
             div {
-                class: "max-w-4xl mx-auto space-y-2",
+                class: "ch-column",
 
                 // Banner de Contexto Musical Activo (Spotify / SMTC)
                 if let Some(ref tr) = music_snap.current_track {
@@ -1055,17 +1009,17 @@ pub fn ChatInput(
                 }
 
                 div {
-                    class: "relative flex items-end rounded-2xl bg-zinc-900 border border-zinc-700/70 shadow-lg focus-within:border-indigo-500/80 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all p-2",
+                    class: "ch-composer",
 
                     // Textarea Input
                     textarea {
-                        class: "w-full max-h-36 min-h-[52px] bg-transparent text-zinc-100 placeholder-zinc-500 px-3 py-2 text-sm leading-relaxed resize-none focus:outline-none scrollbar-thin scrollbar-thumb-zinc-700",
+                        class: "ch-input",
                         placeholder: if generating {
-                            "Agent is currently replying..."
+                            "Kyō está respondiendo…"
                         } else if is_listening {
-                            "Escuchando tu voz... (las palabras se transcriben aquí en tiempo real)"
+                            "Escuchando tu voz…"
                         } else {
-                            "Message Antigravity Agent... (Escribe o usa el micrófono para dictar por voz)"
+                            "Escribe a Kyō…"
                         },
                         value: "{current_val}",
                         rows: "1",
@@ -1086,15 +1040,15 @@ pub fn ChatInput(
 
                     // Dynamic Submit / Stop / Voice Controls
                     div {
-                        class: "flex-none ml-2 mb-1 flex items-center gap-1.5",
+                        class: "flex-none flex items-center gap-1",
 
                         // Botón de Micrófono (Dictado por Voz en Tiempo Real)
                         button {
                             type: "button",
                             class: if is_listening {
-                                "voice-recording-btn flex items-center justify-center w-9 h-9 rounded-xl bg-rose-600/20 text-rose-400 border border-rose-500/50 hover:bg-rose-600/30 transition-all cursor-pointer shadow-lg shadow-rose-950/40"
+                                "ch-round-btn is-recording voice-recording-btn"
                             } else {
-                                "flex items-center justify-center w-9 h-9 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 hover:text-white border border-zinc-700/50 transition-all cursor-pointer"
+                                "ch-round-btn"
                             },
                             disabled: generating,
                             title: if is_listening {
@@ -1122,22 +1076,19 @@ pub fn ChatInput(
                         // Botón Enviar / Detener Generación
                         if generating {
                             button {
-                                class: "flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/10 text-rose-400 border border-rose-500/30 hover:bg-rose-500/20 transition-colors text-xs font-semibold shadow-sm",
+                                class: "ch-round-btn is-send",
+                                title: "Detener respuesta",
                                 onclick: move |_| on_stop.call(()),
                                 svg {
                                     class: "w-3.5 h-3.5 fill-current",
                                     view_box: "0 0 24 24",
                                     rect { x: "6", y: "6", width: "12", height: "12", rx: "2" }
                                 }
-                                span { "Stop" }
                             }
                         } else {
                             button {
-                                class: if has_text {
-                                    "flex items-center justify-center w-9 h-9 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/30 transition-all cursor-pointer"
-                                } else {
-                                    "flex items-center justify-center w-9 h-9 rounded-xl bg-zinc-800 text-zinc-500 transition-all cursor-not-allowed"
-                                },
+                                class: "ch-round-btn is-send",
+                                title: "Enviar mensaje",
                                 disabled: !has_text,
                                 onclick: move |_| {
                                     if is_listening {
@@ -1148,10 +1099,11 @@ pub fn ChatInput(
                                     }
                                 },
                                 svg {
-                                    class: "w-4 h-4 fill-none stroke-current stroke-2 transform -rotate-45 translate-x-0.5 -translate-y-0.5",
+                                    class: "w-4 h-4 fill-none stroke-current stroke-2",
                                     view_box: "0 0 24 24",
-                                    line { x1: "22", y1: "2", x2: "11", y2: "13" }
-                                    polygon { points: "22 2 15 22 11 13 2 9 22 2" }
+                                    stroke_linecap: "round",
+                                    stroke_linejoin: "round",
+                                    path { d: "M12 19V5M5 12l7-7 7 7" }
                                 }
                             }
                         }
@@ -1160,16 +1112,9 @@ pub fn ChatInput(
 
                 // Footer Prompt Hints
                 div {
-                    class: "flex items-center justify-between text-[11px] text-zinc-500 px-2 font-mono",
-                    div {
-                        class: "flex items-center gap-3",
-                        span { "↵ Send" }
-                        span { "⇧↵ New line" }
-                        span { "🎙 Mic to dictate" }
-                    }
-                    div {
-                        span { "Antigravity UI • Rust Full-Stack Engine" }
-                    }
+                    class: "ch-hints",
+                    span { "Enter para enviar" }
+                    span { "Mayús + Enter para nueva línea" }
                 }
             }
         }
