@@ -984,36 +984,38 @@ pub fn ProjectsView() -> Element {
 
                 rsx! {
                     div {
-                        class: "fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 animate-fade-in",
+                        class: "km-backdrop animate-fade-in",
                         onclick: move |_| is_link_modal_open.set(false),
                         div {
-                            class: "w-full max-w-xl rounded-2xl bg-zinc-900 border border-zinc-700 shadow-2xl overflow-hidden text-zinc-100",
+                            class: "km-card",
                             onclick: move |evt| evt.stop_propagation(),
 
                             header {
-                                class: "px-6 py-4 border-b border-zinc-800 flex items-center justify-between",
+                                class: "km-header",
+                                div { class: "dk-topbar-icon", Icon { d: ICON_FOLDER } }
                                 div {
-                                    h2 { class: "text-sm font-bold", "Vincular carpeta a Proyecto de Kyō" }
-                                    p { class: "text-[11px] text-zinc-400", "Equivalente nativo a `kyo-cli project link`" }
+                                    class: "km-header-text",
+                                    h2 { class: "km-title", "Vincular carpeta a Proyecto de Kyō" }
+                                    p { class: "km-subtitle", "Equivalente nativo a `kyo-cli project link`" }
                                 }
                                 button {
-                                    class: "p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 cursor-pointer",
+                                    class: "dk-icon-btn",
                                     onclick: move |_| is_link_modal_open.set(false),
                                     Icon { d: ICON_X }
                                 }
                             }
 
                             div {
-                                class: "p-6 space-y-4 max-h-[75vh] overflow-y-auto text-xs",
+                                class: "km-body",
 
                                 // 1. Selección de carpeta
                                 div {
-                                    class: "space-y-1.5",
-                                    label { class: "dk-label", "Carpeta del proyecto / repositorio" }
+                                    class: "km-field",
+                                    label { class: "km-label", "Carpeta del proyecto / repositorio" }
                                     div {
-                                        class: "flex items-center gap-2",
+                                        class: "km-row",
                                         input {
-                                            class: "dashboard-input dk-input-plain flex-1",
+                                            class: "km-input",
                                             placeholder: "/ruta/a/tu/proyecto o C:\\proyectos\\mi-app",
                                             value: "{link_folder_input}",
                                             oninput: move |evt| {
@@ -1029,30 +1031,30 @@ pub fn ProjectsView() -> Element {
                                         }
                                     }
                                     if let Some(ref rem) = preview_remote {
-                                        p { class: "text-[11px] text-emerald-400 dk-mono truncate", "Git origin: {rem}" }
+                                        p { class: "km-note km-note-ok dk-mono", "Git origin: {rem}" }
                                     }
                                     if preview_already_linked {
-                                        p { class: "text-[11px] text-amber-400", "⚠ Esta carpeta ya tiene `kyo-project.json`. Marca 'Revincular (--force)' si deseas reemplazarlo." }
+                                        p { class: "km-note km-note-warn", "⚠ Esta carpeta ya tiene `kyo-project.json`. Marca 'Revincular (--force)' si deseas reemplazarlo." }
                                     }
                                 }
 
                                 // 2. Modo: Nuevo vs Existente
                                 div {
-                                    class: "grid grid-cols-2 gap-2",
+                                    class: "km-segmented",
                                     button {
                                         class: if *link_mode.read() == LinkMode::NewProject {
-                                            "p-2.5 rounded-xl border border-indigo-500/60 bg-indigo-950/30 font-semibold text-indigo-200 cursor-pointer"
+                                            "km-segment is-active"
                                         } else {
-                                            "p-2.5 rounded-xl border border-zinc-800 bg-zinc-950/40 text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                                            "km-segment"
                                         },
                                         onclick: move |_| link_mode.set(LinkMode::NewProject),
                                         "Crear proyecto nuevo"
                                     }
                                     button {
                                         class: if *link_mode.read() == LinkMode::ExistingProject {
-                                            "p-2.5 rounded-xl border border-indigo-500/60 bg-indigo-950/30 font-semibold text-indigo-200 cursor-pointer"
+                                            "km-segment is-active"
                                         } else {
-                                            "p-2.5 rounded-xl border border-zinc-800 bg-zinc-950/40 text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                                            "km-segment"
                                         },
                                         onclick: move |_| link_mode.set(LinkMode::ExistingProject),
                                         "Vincular a uno existente"
@@ -1061,19 +1063,19 @@ pub fn ProjectsView() -> Element {
 
                                 if *link_mode.read() == LinkMode::NewProject {
                                     div {
-                                        class: "space-y-3 p-3.5 rounded-xl border border-zinc-800 bg-zinc-950/50",
+                                        class: "km-field",
                                         div {
-                                            class: "space-y-1",
-                                            label { class: "dk-label", "Nombre del Proyecto en Kyō" }
+                                            class: "km-field",
+                                            label { class: "km-label", "Nombre del Proyecto en Kyō" }
                                             input {
-                                                class: "dashboard-input dk-input-plain w-full",
+                                                class: "km-input",
                                                 placeholder: "Mi App (por defecto el del repo)",
                                                 value: "{link_name_input}",
                                                 oninput: move |evt| link_name_input.set(evt.value()),
                                             }
                                         }
                                         label {
-                                            class: "flex items-center gap-2 cursor-pointer",
+                                            class: "km-check",
                                             input {
                                                 r#type: "checkbox",
                                                 checked: *link_create_tools.read(),
@@ -1083,10 +1085,10 @@ pub fn ProjectsView() -> Element {
                                         }
                                         if *link_create_tools.read() && !remote_spaces.read().is_empty() {
                                             div {
-                                                class: "space-y-1",
-                                                label { class: "dk-label", "Plantilla de Espacio (opcional)" }
+                                                class: "km-field",
+                                                label { class: "km-label", "Plantilla de Espacio (opcional)" }
                                                 select {
-                                                    class: "dashboard-input dk-input-plain w-full",
+                                                    class: "km-input",
                                                     value: "{link_template_id}",
                                                     onchange: move |evt| link_template_id.set(evt.value()),
                                                     option { value: "", "Espacio vacío (recomendado)" }
@@ -1109,15 +1111,15 @@ pub fn ProjectsView() -> Element {
                                     }
                                 } else {
                                     div {
-                                        class: "space-y-2 p-3.5 rounded-xl border border-zinc-800 bg-zinc-950/50",
-                                        label { class: "dk-label", "Elige un Proyecto existente de Kyō" }
+                                        class: "km-field",
+                                        label { class: "km-label", "Elige un Proyecto existente de Kyō" }
                                         if *loading_remote_lists.read() {
-                                            p { class: "dk-muted", "Cargando proyectos..." }
+                                            p { class: "km-note", "Cargando proyectos..." }
                                         } else if remote_projects.read().is_empty() {
-                                            p { class: "dk-muted", "No tienes proyectos activos todavía. Crea uno nuevo." }
+                                            p { class: "km-note", "No tienes proyectos activos todavía. Crea uno nuevo." }
                                         } else {
                                             select {
-                                                class: "dashboard-input dk-input-plain w-full",
+                                                class: "km-input",
                                                 value: "{link_existing_id}",
                                                 onchange: move |evt| link_existing_id.set(evt.value()),
                                                 for pr in remote_projects.read().iter() {
@@ -1130,9 +1132,9 @@ pub fn ProjectsView() -> Element {
 
                                 // 3. Opciones de agentes y hooks
                                 div {
-                                    class: "space-y-2 p-3.5 rounded-xl border border-zinc-800 bg-zinc-950/40",
+                                    class: "km-group",
                                     label {
-                                        class: "flex items-center gap-2 cursor-pointer",
+                                        class: "km-check",
                                         input {
                                             r#type: "checkbox",
                                             checked: *link_agent_files.read(),
@@ -1141,7 +1143,7 @@ pub fn ProjectsView() -> Element {
                                         span { "Escribir CLAUDE.md, AGENTS.md, GEMINI.md y .mcp.json" }
                                     }
                                     label {
-                                        class: "flex items-center gap-2 cursor-pointer",
+                                        class: "km-check",
                                         input {
                                             r#type: "checkbox",
                                             checked: *link_status_line.read(),
@@ -1150,7 +1152,7 @@ pub fn ProjectsView() -> Element {
                                         span { "Mostrar etiqueta \"Kyō activo\" en Claude Code (statusLine)" }
                                     }
                                     label {
-                                        class: "flex items-center gap-2 cursor-pointer",
+                                        class: "km-check",
                                         input {
                                             r#type: "checkbox",
                                             checked: *link_auto_log.read(),
@@ -1160,7 +1162,7 @@ pub fn ProjectsView() -> Element {
                                     }
                                     if preview_already_linked {
                                         label {
-                                            class: "flex items-center gap-2 cursor-pointer text-amber-300",
+                                            class: "km-check km-check-warn",
                                             input {
                                                 r#type: "checkbox",
                                                 checked: *link_force.read(),
@@ -1173,14 +1175,14 @@ pub fn ProjectsView() -> Element {
 
                                 if let Some(ref err) = *link_error.read() {
                                     div {
-                                        class: "p-3 rounded-xl border border-rose-500/40 bg-rose-950/20 text-rose-200 text-xs whitespace-pre-line",
+                                        class: "km-alert",
                                         "{err}"
                                     }
                                 }
                             }
 
                             footer {
-                                class: "px-6 py-4 border-t border-zinc-800 flex items-center justify-end gap-2",
+                                class: "km-footer",
                                 button {
                                     class: "dk-btn dk-btn-ghost",
                                     onclick: move |_| is_link_modal_open.set(false),
