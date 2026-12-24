@@ -12,6 +12,7 @@ pub enum ActiveView {
     Modules,
     Chat,
     Vault,
+    Terminal,
 }
 
 /// Representa un espacio de trabajo que agrupa conversaciones y fuentes de contexto.
