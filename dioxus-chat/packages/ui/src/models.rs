@@ -11,6 +11,8 @@ pub enum ActiveView {
     Projects,
     Modules,
     Chat,
+    /// Espacio de Kyō Web (id en `KyoCloud::open_space`).
+    Space,
     Vault,
     Terminal,
     /// Consola de la VM Ubuntu Server local.

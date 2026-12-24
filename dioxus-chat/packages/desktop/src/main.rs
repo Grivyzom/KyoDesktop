@@ -6,7 +6,7 @@ use ui::{
     load_downloads_dir, spawn_music_monitor, spawn_sidecar_service, terminate_sidecar, ActiveView,
     AppDownloadsDir, AppFont, DevModulesState, AppTheme, AppThemeMode, ChatContainer, Dashboard, IsSettingsOpen,
     KyoCloud, ModulesView, MusicContext, ProjectsView, SettingsModal, SettingsTab, Sidebar, SidecarState,
-    TerminalView, ThemePreference, ServerTerminal, TerminalContext, shutdown_all_terminal_processes, VaultView, Workspace,
+    TerminalView, ThemePreference, ServerTerminal, SpaceView, TerminalContext, shutdown_all_terminal_processes, VaultView, Workspace,
 };
 
 
@@ -336,6 +336,7 @@ fn App() -> Element {
                         ActiveView::Projects => rsx! { ProjectsView {} },
                         ActiveView::Modules => rsx! { ModulesView {} },
                         ActiveView::Chat => rsx! { ChatContainer {} },
+                        ActiveView::Space => rsx! { SpaceView {} },
                         ActiveView::Vault => rsx! { VaultView {} },
                         ActiveView::Terminal => rsx! {},
                         ActiveView::Server => rsx! { ServerTerminal {} },

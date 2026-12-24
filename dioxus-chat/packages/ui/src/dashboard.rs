@@ -79,6 +79,18 @@ pub struct CloudResource {
     pub kind: CloudResourceKind,
 }
 
+impl From<&crate::kyo_api::SpaceSummary> for CloudResource {
+    fn from(s: &crate::kyo_api::SpaceSummary) -> Self {
+        Self { id: s.id.clone(), name: s.name.clone(), kind: CloudResourceKind::Space }
+    }
+}
+
+impl From<&crate::kyo_api::VaultSummary> for CloudResource {
+    fn from(s: &crate::kyo_api::VaultSummary) -> Self {
+        Self { id: s.id.clone(), name: s.name.clone(), kind: CloudResourceKind::Vault }
+    }
+}
+
 /// Información de la cuenta y recursos detectados en el backend de Kyō.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConnectedAccountInfo {
@@ -139,6 +151,9 @@ pub enum ConnectionStatus {
 pub struct KyoCloud {
     pub status: Signal<ConnectionStatus>,
     pub active_context: Signal<Option<CloudResource>>,
+    pub open_space: Signal<Option<String>>,
+    pub open_page: Signal<Option<String>>,
+    pub open_vault: Signal<Option<String>>,
 }
 
 impl KyoCloud {
@@ -146,6 +161,9 @@ impl KyoCloud {
         Self {
             status: Signal::new(ConnectionStatus::Disconnected),
             active_context: Signal::new(None),
+            open_space: Signal::new(None),
+            open_page: Signal::new(None),
+            open_vault: Signal::new(None),
         }
     }
 

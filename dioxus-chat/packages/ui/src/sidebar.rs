@@ -921,19 +921,26 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                                     for space in cloud_spaces.iter() {
                                         {
                                             let pick = space.clone();
-                                            let is_active = active_id.as_deref() == Some(space.id.as_str());
+                                            let mut open_space = kyo_cloud.open_space;
+                                            let mut open_page = kyo_cloud.open_page;
+                                            let is_active = active_id.as_deref() == Some(space.id.as_str())
+                                                || (active_view.map(|av| *av.read()) == Some(ActiveView::Space)
+                                                    && open_space.read().as_deref() == Some(space.id.as_str()));
                                             rsx! {
                                                 button {
                                                     key: "cloud-{space.id}",
                                                     class: if is_active { "chat-item-btn active" } else { "chat-item-btn" },
-                                                    title: "Nuevo chat con el contexto de este espacio",
+                                                    title: "Abrir este espacio",
                                                     onclick: move |_| {
-                                                        cloud_context.set(Some(pick.clone()));
-                                                        if let Some(mut av) = active_view {
-                                                            av.set(ActiveView::Chat);
+                                                        if let Some(mut s) = is_settings_open {
+                                                            s.0.set(false);
                                                         }
-                                                        if let Some(ref handler) = props.on_new_chat {
-                                                            handler.call(());
+                                                        if open_space.peek().as_deref() != Some(pick.id.as_str()) {
+                                                            open_page.set(None);
+                                                        }
+                                                        open_space.set(Some(pick.id.clone()));
+                                                        if let Some(mut av) = active_view {
+                                                            av.set(ActiveView::Space);
                                                         }
                                                     },
                                                     div {

@@ -18,6 +18,12 @@ pub use sidebar::*;
 pub mod models;
 pub use models::*;
 
+pub mod kyo_api;
+pub mod markdown;
+pub mod page_edit;
+pub mod workspace_view;
+pub use workspace_view::SpaceView;
+
 pub mod dashboard;
 pub use dashboard::*;
 
