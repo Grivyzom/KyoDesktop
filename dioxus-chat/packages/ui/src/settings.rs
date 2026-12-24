@@ -1579,7 +1579,7 @@ pub fn SettingsModal(mut is_open: Signal<bool>) -> Element {
             onclick: move |_| is_open.set(false),
 
             div {
-                class: "w-full max-w-2xl h-[560px] rounded-2xl bg-zinc-900 border border-zinc-700 shadow-2xl flex flex-col overflow-hidden text-zinc-100",
+                class: "w-full max-w-3xl h-[560px] rounded-2xl bg-zinc-900 border border-zinc-700 shadow-2xl flex flex-col overflow-hidden text-zinc-100",
                 style: "width: 100%; max-width: 680px; height: 560px; max-height: 90vh; display: flex; flex-direction: column; overflow: hidden;",
                 onclick: move |evt| evt.stop_propagation(),
 
@@ -2129,9 +2129,9 @@ pub fn SettingsModal(mut is_open: Signal<bool>) -> Element {
                                                     p { class: "text-[11px] text-zinc-400", "Previsualiza el texto de ejemplo al costado derecho de cada fuente en la lista." }
                                                 }
                                                 div {
-                                                    class: "flex items-center gap-2",
+                                                    class: "flex items-center gap-2 flex-none",
                                                     span {
-                                                        class: "px-2.5 py-1 rounded-lg bg-zinc-800/80 text-zinc-300 text-[11px] font-mono",
+                                                        class: "px-2.5 py-1 rounded-lg bg-zinc-800/80 text-zinc-300 text-[11px] whitespace-nowrap flex-none",
                                                         "Activa: {active_font}"
                                                     }
                                                     if active_font != "Kyo" {
@@ -2340,7 +2340,7 @@ pub fn SettingsModal(mut is_open: Signal<bool>) -> Element {
                                                     div {
                                                         class: "flex items-center justify-between text-[10px] text-zinc-500 uppercase tracking-wider font-sans",
                                                         span { "Tipografía activa en el software: {active_font}" }
-                                                        span { class: "text-[10px] text-zinc-600 font-mono", if active_font == "Kyo" { "Tipografía Oficial de Kyo" } else { "Fuente local de tu sistema" } }
+                                                        span { class: "text-[10px] text-zinc-600 whitespace-nowrap flex-none", if active_font == "Kyo" { "Tipografía Oficial de Kyo" } else { "Fuente local de tu sistema" } }
                                                     }
                                                     p { class: "text-xs font-semibold leading-relaxed", "El veloz murciélago hindú comía feliz cardillo y kiwi. 0123456789" }
                                                     p { class: "text-[11px] text-zinc-400", "The quick brown fox jumps over the lazy dog. Aa Bb Gg Qq Ww Zz" }
@@ -2364,7 +2364,7 @@ pub fn SettingsModal(mut is_open: Signal<bool>) -> Element {
                                                         if is_custom_dl {
                                                             span { class: "px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 text-[10px] font-medium", "Personalizada" }
                                                         } else {
-                                                            span { class: "px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-medium", "Predeterminada del sistema" }
+                                                            span { class: "px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-medium whitespace-nowrap flex-none", "Predeterminada del sistema" }
                                                         }
                                                     }
                                                     div {
