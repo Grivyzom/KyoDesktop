@@ -39,6 +39,8 @@ const hasRefreshToken = ref<boolean>(false);
 const accessExpiresAt = ref<string | null>(null);
 const authMethod = ref<string | null>(null);
 const isInitialized = ref(false);
+// El servidor rechazó (401) el token guardado, incluso tras intentar renovarlo.
+const storedTokenRejected = ref(false);
 
 // Contador para ignorar respuestas obsoletas de refreshHealth concurrentes (M4)
 let healthRequestId = 0;
@@ -148,6 +150,10 @@ export function useKyoBridge() {
     }
 
     lastProbeResult.value = probe;
+    // Solo cuenta el token guardado (o el recién renovado), no uno en borrador.
+    if (targetToken === undefined || targetToken === jwtToken.value) {
+      storedTokenRejected.value = probe.status === 'invalid_token';
+    }
     latencyMs.value = probe.reachable ? probe.latencyMs : null;
 
     if (probe.account) {
@@ -176,6 +182,7 @@ export function useKyoBridge() {
 
   function applySessionConfig(config: SessionConfig) {
     if (config.token !== undefined) {
+      if ((config.token || '') !== jwtToken.value) storedTokenRejected.value = false;
       jwtToken.value = config.token || '';
     }
     if (config.server_url) {
@@ -389,6 +396,7 @@ export function useKyoBridge() {
     isLoggingIn,
     hasRefreshToken,
     accessExpiresAt,
+    storedTokenRejected,
     authMethod,
     accountInfo,
     availableProfiles,

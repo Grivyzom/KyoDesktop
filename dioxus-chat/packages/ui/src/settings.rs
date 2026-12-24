@@ -97,6 +97,8 @@ pub fn shared_stream_client() -> &'static reqwest::Client {
 
 // ── Cifrado en Reposo con Windows DPAPI (CryptProtectData / CryptUnprotectData) ──
 
+/// Host anterior del backend; las sesiones guardadas con él migran al default actual.
+const LEGACY_SERVER_HOST: &str = "kyo.broco.dev";
 const DPAPI_PREFIX: &str = "dpapi:v1:";
 const DPAPI_ENTROPY: &[u8] = b"KyoDesktopTokenSecurityV1";
 
@@ -773,6 +775,33 @@ pub fn load_oauth_client_id() -> Option<String> {
 /// Recupera la fecha RFC3339 de expiración del access token OAuth.
 pub fn load_access_expires_at() -> Option<String> {
     read_or_refresh_session_cache().access_expires_at
+}
+
+/// `true` si el token guardado ya venció (claim `exp` del JWT o expiración OAuth).
+pub fn is_stored_token_expired() -> bool {
+    let token = load_auth_token();
+    if token.is_empty() {
+        return false;
+    }
+    if analyze_token(&token).is_some_and(|a| a.is_expired) {
+        return true;
+    }
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    load_access_expires_at()
+        .and_then(|iso| crate::oauth::parse_rfc3339_unix(&iso))
+        .is_some_and(|exp| exp <= now)
+}
+
+/// Valor inicial de los campos de token: vacío si venció, para que el usuario sepa que debe renovarlo.
+pub fn load_token_for_input() -> String {
+    if is_stored_token_expired() {
+        String::new()
+    } else {
+        load_auth_token()
+    }
 }
 
 /// Recupera el método de autenticación ("oauth" o "manual").
@@ -1469,7 +1498,7 @@ pub fn SettingsModal(mut is_open: Signal<bool>) -> Element {
     let app_theme_mode = try_use_context::<crate::models::AppThemeMode>();
 
     // Estado del formulario de Token y Upstream
-    let mut token_input = use_signal(load_auth_token);
+    let mut token_input = use_signal(load_token_for_input);
     let mut upstream_input = use_signal(load_server_url);
     let active_profile_name = use_signal(load_active_profile_name);
     let connected_username = use_signal(load_username);
@@ -1524,8 +1553,27 @@ pub fn SettingsModal(mut is_open: Signal<bool>) -> Element {
         });
     };
 
+    // Si el token venció pero hay refresh token, intentar renovarlo al abrir.
+    use_effect(move || {
+        if is_stored_token_expired() && load_refresh_token().is_some() {
+            dioxus::prelude::spawn(async move {
+                if let Ok((_, fresh)) = crate::oauth::ensure_fresh_account_token(false).await {
+                    if !is_stored_token_expired() {
+                        token_input.set(fresh);
+                        access_exp_sig.set(load_access_expires_at());
+                    }
+                }
+            });
+        }
+    });
+
     let mut do_save_token = move || {
         let t_val = token_input.read().clone();
+        // No sobrescribir la sesión vencida con un campo vacío.
+        if t_val.trim().is_empty() && is_stored_token_expired() {
+            oauth_feedback.set(Some((false, "El token expiró: pega uno nuevo o inicia sesión otra vez.".to_string())));
+            return;
+        }
         let u_val = upstream_input.read().clone();
         if let Ok(()) = save_auth_config(&t_val, &u_val) {
             auth_method_sig.set(Some("manual".to_string()));
@@ -1950,6 +1998,10 @@ pub fn SettingsModal(mut is_open: Signal<bool>) -> Element {
                                             onclick: move |_| do_save_token(),
                                             "Guardar y Probar"
                                         }
+                                    }
+
+                                    if token_input.read().is_empty() && is_stored_token_expired() {
+                                        p { class: "text-rose-400 text-[11px] font-medium", "El token expiró. Renuévalo: pega uno nuevo o inicia sesión otra vez." }
                                     }
 
                                     if let Some(analysis) = analyze_token(&token_input.read()) {
