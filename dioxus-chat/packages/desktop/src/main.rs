@@ -2,6 +2,7 @@
 
 use dioxus::prelude::*;
 use ui::{
+    AgentState, AgentView,
     detect_windows_theme_is_dark, load_font_family, load_theme_mode, load_theme_preference,
     load_downloads_dir, spawn_music_monitor, spawn_sidecar_service, terminate_sidecar, ActiveView,
     AppDownloadsDir, AppFont, DevModulesState, AppTheme, AppThemeMode, ChatContainer, Dashboard, IsSettingsOpen,
@@ -172,6 +173,7 @@ fn TitleBar() -> Element {
                             shutdown_all_terminal_processes();
                             terminate_sidecar();
                             ui::terminate_terminals();
+                            ui::terminate_agent_commands();
                             dioxus::desktop::window().close();
                             std::thread::spawn(|| {
                                 std::process::exit(0);
@@ -207,6 +209,8 @@ fn App() -> Element {
     let _kyo_cloud = use_context_provider(KyoCloud::new);
     // Catálogo e instalaciones de módulos: vive aquí para que una instalación siga al cambiar de vista
     let _dev_modules = use_context_provider(DevModulesState::new);
+    // El agente sigue trabajando aunque se cambie de vista
+    let _agent = use_context_provider(AgentState::new);
     let is_settings_open = use_context_provider(|| IsSettingsOpen(Signal::new(false)));
     let _settings_target_tab = use_context_provider(|| Signal::new(Option::<SettingsTab>::None));
     let _downloads_dir = use_context_provider(|| AppDownloadsDir(Signal::new(load_downloads_dir())));
@@ -336,6 +340,7 @@ fn App() -> Element {
                         ActiveView::Projects => rsx! { ProjectsView {} },
                         ActiveView::Modules => rsx! { ModulesView {} },
                         ActiveView::Chat => rsx! { ChatContainer {} },
+                        ActiveView::Agent => rsx! { AgentView {} },
                         ActiveView::Space => rsx! { SpaceView {} },
                         ActiveView::Vault => rsx! { VaultView {} },
                         ActiveView::Terminal => rsx! {},

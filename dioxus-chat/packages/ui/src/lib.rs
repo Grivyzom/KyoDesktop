@@ -12,6 +12,9 @@ pub use echo::Echo;
 pub mod chat;
 pub use chat::*;
 
+pub mod agent_view;
+pub use agent_view::{AgentState, AgentView};
+
 pub mod sidebar;
 pub use sidebar::*;
 
@@ -75,6 +78,11 @@ pub fn run_terminal_helper_if_requested() -> Option<i32> {
 /// Cierra todas las sesiones de terminal abiertas (al salir de la app).
 pub fn terminate_terminals() {
     terminal_backend::close_all_sessions();
+}
+
+/// Termina los comandos que el agente tenga en marcha (al salir de la app).
+pub fn terminate_agent_commands() {
+    kyo_harness::tools::kill_running_commands();
 }
 
 pub mod terminal_pty;

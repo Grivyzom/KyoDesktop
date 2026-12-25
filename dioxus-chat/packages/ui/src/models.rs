@@ -11,6 +11,8 @@ pub enum ActiveView {
     Projects,
     Modules,
     Chat,
+    /// Agente local sobre una carpeta (harness).
+    Agent,
     /// Espacio de Kyō Web (id en `KyoCloud::open_space`).
     Space,
     Vault,

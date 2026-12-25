@@ -1,0 +1,644 @@
+//! Vista «Agente»: interfaz del harness (`kyo-harness`) sobre una carpeta local.
+//!
+//! El estado vive en el contexto de la app, así que el agente sigue trabajando al cambiar de vista.
+
+use async_trait::async_trait;
+use dioxus::core::spawn_forever;
+use dioxus::prelude::*;
+use kyo_harness::claude::{Claude, DEFAULT_MODEL};
+use kyo_harness::mcp::{McpClient, TokenSource};
+use kyo_harness::{
+    Agent, AgentError, AgentEvent, AgentOptions, ApprovalRequest, Approver, Block, CancellationToken, Decision,
+    PermissionMode, ProviderError, Risk, Role as MsgRole, Session, SessionSummary, StopCause, ToolContext,
+    ToolRegistry, Usage, Workspace as Folder,
+};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::sync::{mpsc, oneshot};
+
+#[derive(Clone, Debug, PartialEq)]
+enum Item {
+    User(String),
+    Assistant(String),
+    Progress(String),
+    Tool { id: String, summary: String, input: String, output: Option<String>, is_error: bool },
+    Note { text: String, is_error: bool },
+}
+
+enum UiMessage {
+    Event(AgentEvent),
+    Approval(ApprovalRequest, oneshot::Sender<Decision>),
+}
+
+struct PendingApproval {
+    request: ApprovalRequest,
+    reply: oneshot::Sender<Decision>,
+}
+
+struct UiApprover(mpsc::UnboundedSender<UiMessage>);
+
+#[async_trait]
+impl Approver for UiApprover {
+    async fn approve(&self, request: ApprovalRequest) -> Decision {
+        let (tx, rx) = oneshot::channel();
+        if self.0.send(UiMessage::Approval(request, tx)).is_err() {
+            return Decision::Deny;
+        }
+        // Sin respuesta (p. ej. se cerró la vista) no se ejecuta nada.
+        rx.await.unwrap_or(Decision::Deny)
+    }
+}
+
+struct AccountToken;
+
+#[async_trait]
+impl TokenSource for AccountToken {
+    async fn token(&self) -> Result<String, String> {
+        crate::oauth::ensure_fresh_account_token(false).await.map(|(_, token)| token)
+    }
+}
+
+/// Sesión abierta: el agente y el canal por el que habla con la interfaz.
+struct Live {
+    agent: Agent,
+    events: mpsc::UnboundedSender<UiMessage>,
+    inbox: mpsc::UnboundedReceiver<UiMessage>,
+}
+
+#[derive(Clone, Copy)]
+pub struct AgentState {
+    folder: Signal<Option<PathBuf>>,
+    mode: Signal<PermissionMode>,
+    use_kyo_tools: Signal<bool>,
+    items: Signal<Vec<Item>>,
+    /// El último elemento de texto todavía está recibiendo contenido.
+    streaming: Signal<bool>,
+    running: Signal<bool>,
+    pending: Signal<Option<PendingApproval>>,
+    usage: Signal<Usage>,
+    /// `None` mientras trabaja (lo tiene la tarea) o si aún no hay sesión.
+    live: Signal<Option<Live>>,
+    resume: Signal<Option<PathBuf>>,
+    cancel: Signal<CancellationToken>,
+}
+
+impl AgentState {
+    pub fn new() -> Self {
+        Self {
+            folder: Signal::new(last_folder()),
+            mode: Signal::new(PermissionMode::Ask),
+            use_kyo_tools: Signal::new(false),
+            items: Signal::new(Vec::new()),
+            streaming: Signal::new(false),
+            running: Signal::new(false),
+            pending: Signal::new(None),
+            usage: Signal::new(Usage::default()),
+            live: Signal::new(None),
+            resume: Signal::new(None),
+            cancel: Signal::new(CancellationToken::new()),
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        *self.running.read()
+    }
+
+    pub fn needs_approval(&self) -> bool {
+        self.pending.read().is_some()
+    }
+
+    fn reset(mut self) {
+        self.items.write().clear();
+        self.live.set(None);
+        self.resume.set(None);
+        self.usage.set(Usage::default());
+        self.streaming.set(false);
+    }
+
+    fn open_folder(mut self, folder: PathBuf) {
+        self.reset();
+        if let Ok(dir) = data_dir() {
+            // Solo es una comodidad: si falla, se vuelve a elegir la próxima vez.
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(dir.join(LAST_FOLDER), folder.to_string_lossy().as_bytes());
+        }
+        self.folder.set(Some(folder));
+    }
+
+    fn open_session(mut self, path: PathBuf) {
+        match Session::load(&path) {
+            Ok(session) => {
+                self.reset();
+                self.items.set(items_from(&session));
+                self.resume.set(Some(path));
+            }
+            Err(e) => self.note(e, true),
+        }
+    }
+
+    fn note(mut self, text: impl Into<String>, is_error: bool) {
+        self.items.write().push(Item::Note { text: text.into(), is_error });
+    }
+
+    fn decide(mut self, decision: Decision) {
+        if let Some(p) = self.pending.write().take() {
+            let _ = p.reply.send(decision);
+        }
+    }
+
+    fn stop(mut self) {
+        self.cancel.peek().cancel();
+        self.pending.set(None);
+    }
+
+    fn send(mut self, prompt: String) {
+        let Some(folder) = self.folder.peek().clone() else { return };
+        if *self.running.peek() || prompt.trim().is_empty() {
+            return;
+        }
+        self.running.set(true);
+        self.items.write().push(Item::User(prompt.clone()));
+        let cancel = CancellationToken::new();
+        self.cancel.set(cancel.clone());
+        let existing = self.live.write().take();
+        let resume = self.resume.peek().clone();
+        let use_kyo = *self.use_kyo_tools.peek();
+        let mode = *self.mode.peek();
+
+        spawn_forever(async move {
+            let live = match existing {
+                Some(l) => Ok(l),
+                None => tokio::select! {
+                    _ = cancel.cancelled() => Err("Detenido.".to_string()),
+                    l = connect(folder, resume, use_kyo) => l,
+                },
+            };
+            let Live { mut agent, events, mut inbox } = match live {
+                Ok(l) => l,
+                Err(e) => {
+                    self.note(e, true);
+                    self.running.set(false);
+                    return;
+                }
+            };
+            agent.options.mode = mode;
+            let sink = events.clone();
+            // El agente corre fuera del hilo de la interfaz.
+            let mut work = tokio::spawn(async move {
+                let result = agent
+                    .run(&prompt, Arc::new(move |e| { let _ = sink.send(UiMessage::Event(e)); }), cancel)
+                    .await;
+                (agent, result)
+            });
+            let finished = loop {
+                tokio::select! {
+                    biased;
+                    Some(message) = inbox.recv() => self.receive(message),
+                    done = &mut work => break done,
+                }
+            };
+            while let Ok(message) = inbox.try_recv() {
+                self.receive(message);
+            }
+            self.pending.set(None);
+            self.streaming.set(false);
+            match finished {
+                Ok((agent, result)) => {
+                    self.resume.set(agent.session().path().map(Into::into));
+                    self.live.set(Some(Live { agent, events, inbox }));
+                    if let Some((text, is_error)) = describe(&result) {
+                        self.note(text, is_error);
+                    }
+                }
+                // La sesión está en disco: el siguiente mensaje la reanuda.
+                Err(e) => self.note(format!("El agente falló: {e}"), true),
+            }
+            self.running.set(false);
+            scroll_to_end();
+        });
+    }
+
+    fn receive(mut self, message: UiMessage) {
+        match message {
+            UiMessage::Approval(request, reply) => {
+                // Si ya se pidió parar, soltar `reply` equivale a rechazar.
+                if !self.cancel.peek().is_cancelled() {
+                    self.pending.set(Some(PendingApproval { request, reply }));
+                }
+            }
+            UiMessage::Event(event) => match event {
+                AgentEvent::TextDelta(t) => self.append(t, false),
+                AgentEvent::Progress(t) => self.append(t, true),
+                AgentEvent::ReplyFinished { .. } => self.streaming.set(false),
+                AgentEvent::Usage(u) => *self.usage.write() += u,
+                AgentEvent::ToolStarted { id, summary, input, .. } => {
+                    self.streaming.set(false);
+                    self.items.write().push(Item::Tool {
+                        id,
+                        summary,
+                        input: pretty(&input),
+                        output: None,
+                        is_error: false,
+                    });
+                }
+                AgentEvent::ToolFinished { id, output, is_error } => finish_tool(&mut self.items.write(), &id, output, is_error),
+            },
+        }
+        scroll_to_end();
+    }
+
+    fn append(mut self, text: String, progress: bool) {
+        let streaming = *self.streaming.peek();
+        let mut items = self.items.write();
+        match items.last_mut() {
+            Some(Item::Assistant(t)) if streaming && !progress => t.push_str(&text),
+            Some(Item::Progress(t)) if streaming && progress => t.push_str(&text),
+            _ => items.push(if progress { Item::Progress(text) } else { Item::Assistant(text) }),
+        }
+        drop(items);
+        if !streaming {
+            self.streaming.set(true);
+        }
+    }
+}
+
+impl Default for AgentState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Crea (o reanuda) la sesión sobre la carpeta.
+async fn connect(folder: PathBuf, resume: Option<PathBuf>, use_kyo: bool) -> Result<Live, String> {
+    let workspace = Folder::open(&folder)?;
+    let session = match resume {
+        Some(path) => Session::load(&path)?,
+        None => {
+            let system = kyo_harness::agent::system_prompt(&workspace);
+            Session::create(&sessions_dir()?, &workspace.display_root(), DEFAULT_MODEL, system)
+        }
+    };
+    let provider = Claude::from_env(session.header.model.as_str()).map_err(|e| describe_provider(&e))?;
+    let mut tools = ToolRegistry::local();
+    if use_kyo {
+        let (server, _) = crate::oauth::ensure_fresh_account_token(false).await?;
+        let url = format!("{}/api/v1/mcp", server.trim_end_matches('/'));
+        let client = McpClient::connect(url, Arc::new(AccountToken))
+            .await
+            .map_err(|e| format!("No se pudieron cargar las herramientas de Kyō: {e}"))?;
+        for tool in client.tools("kyo_").await? {
+            tools.add(tool);
+        }
+    }
+    let (events, inbox) = mpsc::unbounded_channel();
+    let agent = Agent::new(
+        Arc::new(provider),
+        tools,
+        Arc::new(UiApprover(events.clone())),
+        ToolContext::new(workspace),
+        session,
+        AgentOptions::default(),
+    );
+    Ok(Live { agent, events, inbox })
+}
+
+const LAST_FOLDER: &str = "last_folder.txt";
+
+fn last_folder() -> Option<PathBuf> {
+    let path = std::fs::read_to_string(data_dir().ok()?.join(LAST_FOLDER)).ok()?;
+    Some(PathBuf::from(path.trim())).filter(|p| p.is_dir())
+}
+
+fn data_dir() -> Result<PathBuf, String> {
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .ok_or("No se encontró la carpeta de datos del usuario")?;
+    Ok(base.join("kyo").join("harness"))
+}
+
+fn sessions_dir() -> Result<PathBuf, String> {
+    data_dir().map(|d| d.join("sessions"))
+}
+
+fn sessions_for(folder: &std::path::Path) -> Vec<SessionSummary> {
+    let (Ok(dir), Ok(ws)) = (sessions_dir(), Folder::open(folder)) else { return Vec::new() };
+    let root = ws.display_root();
+    Session::list(&dir).into_iter().filter(|s| s.workspace == root).take(5).collect()
+}
+
+fn finish_tool(items: &mut [Item], tool_id: &str, text: String, failed: bool) {
+    let found = items.iter_mut().rev().find_map(|i| match i {
+        Item::Tool { id, output, is_error, .. } if id == tool_id => Some((output, is_error)),
+        _ => None,
+    });
+    if let Some((output, is_error)) = found {
+        *output = Some(text);
+        *is_error = failed;
+    }
+}
+
+fn items_from(session: &Session) -> Vec<Item> {
+    let labels = ToolRegistry::local();
+    let mut items = Vec::new();
+    for message in session.messages() {
+        for block in &message.blocks {
+            match block {
+                Block::Text { text } if message.role == MsgRole::User => items.push(Item::User(text.clone())),
+                Block::Text { text } => items.push(Item::Assistant(text.clone())),
+                Block::ToolUse { id, name, input } => items.push(Item::Tool {
+                    id: id.clone(),
+                    summary: labels.get(name).map_or_else(|| name.clone(), |t| t.summary(input)),
+                    input: pretty(input),
+                    output: None,
+                    is_error: false,
+                }),
+                Block::ToolResult { tool_use_id, content, is_error } => {
+                    finish_tool(&mut items, tool_use_id, content.clone(), *is_error)
+                }
+            }
+        }
+    }
+    items
+}
+
+fn pretty(value: &serde_json::Value) -> String {
+    match value.as_object() {
+        // Los textos largos (código, comandos) se leen mejor sin escapar.
+        Some(map) => map
+            .iter()
+            .map(|(k, v)| match v.as_str() {
+                Some(s) if s.contains('\n') => format!("{k}:\n{s}"),
+                Some(s) => format!("{k}: {s}"),
+                None => format!("{k}: {v}"),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None => value.to_string(),
+    }
+}
+
+fn describe_provider(e: &ProviderError) -> String {
+    match e {
+        ProviderError::Auth(detail) => format!(
+            "El agente necesita acceso a la API de Claude. Inicia sesión con `ant auth login` o define \
+             ANTHROPIC_API_KEY, y reinicia Kyo. Detalle: {detail}"
+        ),
+        other => other.to_string(),
+    }
+}
+
+fn describe(result: &Result<StopCause, AgentError>) -> Option<(String, bool)> {
+    let (text, is_error) = match result {
+        Ok(StopCause::Done) => return None,
+        Ok(StopCause::Cancelled) => ("Detenido. La respuesta a medias no se guardó.".into(), false),
+        Ok(StopCause::TurnLimit) => ("Se alcanzó el límite de pasos. Escribe «continúa» para seguir.".into(), false),
+        Ok(StopCause::MaxTokens) => ("La respuesta era demasiado larga y se cortó.".into(), true),
+        Ok(StopCause::Refusal) => ("El modelo rechazó esta petición; la respuesta no se guardó.".into(), true),
+        Ok(StopCause::Other(s)) => (format!("El modelo se detuvo: {s}"), true),
+        Err(AgentError::Provider(e)) => (describe_provider(e), true),
+        Err(e) => (e.to_string(), true),
+    };
+    Some((text, is_error))
+}
+
+fn scroll_to_end() {
+    // Solo si el usuario ya estaba cerca del final, para no interrumpir su lectura.
+    let _ = document::eval(
+        "requestAnimationFrame(() => { const e = document.getElementById('agent-scroll'); \
+         if (e && e.scrollHeight - e.scrollTop - e.clientHeight < 240) e.scrollTop = e.scrollHeight; });",
+    );
+}
+
+#[component]
+pub fn AgentView() -> Element {
+    let state = use_context::<AgentState>();
+    let mut input = use_signal(String::new);
+    let mut mode = state.mode;
+    let mut use_kyo_tools = state.use_kyo_tools;
+    let folder = state.folder.read().clone();
+    let running = *state.running.read();
+    let started = !state.items.read().is_empty();
+    let usage = *state.usage.read();
+    let recent = use_memo(move || {
+        // Se recalcula al cambiar de carpeta o al vaciar la conversación.
+        match (state.folder.read().as_ref(), state.items.read().is_empty()) {
+            (Some(f), true) => sessions_for(f),
+            _ => Vec::new(),
+        }
+    });
+
+    let pick = move |_| {
+        spawn(async move {
+            if let Some(h) = rfd::AsyncFileDialog::new().set_title("Carpeta de trabajo del agente").pick_folder().await {
+                state.open_folder(h.path().to_path_buf());
+            }
+        });
+    };
+    let mut submit = move || {
+        if !*state.running.peek() && !input.peek().trim().is_empty() {
+            let text = std::mem::take(&mut *input.write());
+            state.send(text);
+        }
+    };
+
+    rsx! {
+        div { class: "ch-root",
+            header { class: "dk-topbar",
+                div { class: "flex items-center gap-3",
+                    h1 { class: "dk-topbar-title", "Agente" }
+                    if running {
+                        span { class: "dk-status-pill dk-status-info",
+                            span { class: "dk-dot dk-dot-current animate-pulse" }
+                            if state.pending.read().is_some() { "Espera tu permiso" } else { "Trabajando…" }
+                        }
+                    }
+                }
+                div { class: "ch-header-actions",
+                    if usage.output_tokens > 0 {
+                        span { class: "ch-time", title: "Tokens de entrada (de ellos, en caché) y de salida",
+                            "{usage.input_tokens + usage.cached_input_tokens} ({usage.cached_input_tokens}) → {usage.output_tokens}"
+                        }
+                    }
+                    div { class: "sb-segmented", role: "group", aria_label: "Permisos",
+                        for (value, label, help) in [
+                            (PermissionMode::Plan, "Plan", "Solo lee; no cambia nada"),
+                            (PermissionMode::Ask, "Preguntar", "Pide permiso para escribir y ejecutar"),
+                            (PermissionMode::AcceptEdits, "Aceptar ediciones", "Edita archivos sin preguntar; pide permiso para ejecutar"),
+                        ] {
+                            button {
+                                key: "{label}",
+                                class: if *mode.read() == value { "sb-segment is-selected" } else { "sb-segment" },
+                                aria_pressed: if *mode.read() == value { "true" } else { "false" },
+                                title: help,
+                                disabled: running,
+                                onclick: move |_| mode.set(value),
+                                "{label}"
+                            }
+                        }
+                    }
+                    if let Some(f) = &folder {
+                        button {
+                            class: "dk-btn dk-btn-secondary dk-btn-xs",
+                            title: "{f.display()}",
+                            disabled: running,
+                            onclick: pick,
+                            {f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| f.display().to_string())}
+                        }
+                    }
+                    if started {
+                        button {
+                            class: "dk-btn dk-btn-secondary dk-btn-xs",
+                            disabled: running,
+                            onclick: move |_| state.reset(),
+                            "Nueva sesión"
+                        }
+                    }
+                }
+            }
+
+            main { id: "agent-scroll", class: "ch-scroll",
+                if folder.is_none() {
+                    div { class: "ch-empty",
+                        h2 { "¿En qué carpeta trabajamos?" }
+                        p { "El agente lee, edita y ejecuta comandos en tu equipo. Lo que lea se envía a la API de Claude." }
+                        button { class: "dk-btn dk-btn-primary", onclick: pick, "Elegir carpeta" }
+                    }
+                } else if !started {
+                    div { class: "ch-empty",
+                        h2 { "¿Qué hacemos?" }
+                        label { class: "ag-check",
+                            input {
+                                r#type: "checkbox",
+                                checked: *use_kyo_tools.read(),
+                                onchange: move |e| use_kyo_tools.set(e.checked()),
+                            }
+                            "Incluir las herramientas de Kyō (espacios, bóvedas, tareas)"
+                        }
+                        if !recent.read().is_empty() {
+                            div { class: "ag-recent",
+                                span { class: "ch-time", "Sesiones recientes" }
+                                for s in recent.read().iter().cloned() {
+                                    button {
+                                        key: "{s.path.display()}",
+                                        class: "dk-btn dk-btn-secondary dk-btn-sm",
+                                        onclick: move |_| state.open_session(s.path.clone()),
+                                        "{s.title}"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    div { class: "ch-column ch-thread",
+                        for (i, item) in state.items.read().iter().enumerate() {
+                            ItemView { key: "{i}", item: item.clone() }
+                        }
+                        if running && !*state.streaming.read() && state.pending.read().is_none() {
+                            div { class: "ch-thinking",
+                                span { class: "dk-dot dk-dot-info animate-pulse" }
+                                "Trabajando…"
+                            }
+                        }
+                    }
+                }
+            }
+
+            footer { class: "ch-dock",
+                div { class: "ch-column",
+                    if let Some(p) = state.pending.read().as_ref() {
+                        ApprovalCard { request: p.request.clone(), on_decide: move |d| state.decide(d) }
+                    }
+                    div { class: "ch-composer",
+                        textarea {
+                            class: "ch-input",
+                            rows: "1",
+                            aria_label: "Mensaje para el agente",
+                            placeholder: if folder.is_some() { "Describe la tarea…" } else { "Elige una carpeta para empezar" },
+                            disabled: folder.is_none(),
+                            value: "{input}",
+                            oninput: move |e| input.set(e.value()),
+                            onkeydown: move |e: KeyboardEvent| {
+                                if e.key() == Key::Enter && !e.modifiers().shift() && !e.is_composing() {
+                                    e.prevent_default();
+                                    submit();
+                                }
+                            },
+                        }
+                        if running {
+                            button { class: "dk-btn dk-btn-danger dk-btn-sm", onclick: move |_| state.stop(), "Detener" }
+                        } else {
+                            button {
+                                class: "dk-btn dk-btn-primary dk-btn-sm",
+                                disabled: folder.is_none() || input.read().trim().is_empty(),
+                                onclick: move |_| submit(),
+                                "Enviar"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn ItemView(item: Item) -> Element {
+    match item {
+        Item::User(text) => rsx! {
+            div { class: "ch-user", div { class: "ch-user-bubble", "{text}" } }
+        },
+        Item::Assistant(text) => {
+            let html = crate::markdown::markdown_to_safe_html(&text);
+            rsx! { div { class: "ch-assistant-body kyo-prose", dangerous_inner_html: "{html}" } }
+        }
+        Item::Progress(text) => rsx! { p { class: "ag-progress", "{text}" } },
+        Item::Note { text, is_error } => rsx! {
+            p { class: if is_error { "ag-note is-error" } else { "ag-note" }, role: "status", "{text}" }
+        },
+        Item::Tool { summary, input, output, is_error, .. } => {
+            let (dot, label) = match (&output, is_error) {
+                (None, _) => ("ag-dot is-busy animate-pulse", "En curso"),
+                (Some(_), true) => ("ag-dot is-error", "Falló"),
+                (Some(_), false) => ("ag-dot is-ok", "Hecho"),
+            };
+            rsx! {
+                details { class: "ag-tool",
+                    summary {
+                        span { class: dot, title: label, aria_label: label, role: "img" }
+                        code { "{summary}" }
+                    }
+                    pre { "{input}" }
+                    if let Some(o) = output { pre { "{o}" } }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn ApprovalCard(request: ApprovalRequest, on_decide: EventHandler<Decision>) -> Element {
+    let title = match request.risk {
+        Risk::Sensitive => "Toca un archivo sensible. ¿Permitir?",
+        Risk::Execute => "¿Permitir esta ejecución?",
+        _ => "¿Permitir este cambio?",
+    };
+    let detail = pretty(&request.input);
+    rsx! {
+        section { class: "ag-approval", role: "alertdialog", aria_label: title,
+            strong { "{title}" }
+            code { "{request.tool}" }
+            pre { "{detail}" }
+            div { class: "ag-approval-actions",
+                button { class: "dk-btn dk-btn-primary dk-btn-sm", onclick: move |_| on_decide.call(Decision::Allow), "Permitir" }
+                button {
+                    class: "dk-btn dk-btn-secondary dk-btn-sm",
+                    title: "No volver a preguntar por este archivo, o por esta misma acción, en esta sesión",
+                    onclick: move |_| on_decide.call(Decision::AllowForSession),
+                    "Permitir en esta sesión"
+                }
+                button { class: "dk-btn dk-btn-danger dk-btn-sm", onclick: move |_| on_decide.call(Decision::Deny), "Rechazar" }
+            }
+        }
+    }
+}

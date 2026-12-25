@@ -293,6 +293,7 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                         let (modules_installed, modules_busy) = try_use_context::<crate::dev_modules::DevModulesState>()
                             .map(|s| (s.installed_count(), s.job.read().is_some()))
                             .unwrap_or((0, false));
+                        let agent = try_use_context::<crate::AgentState>();
                         let is_terminal_view = current_view == Some(ActiveView::Terminal);
                         let linked_count = crate::kyo_cli::list_registered_roots().len();
                         let local_v_count = crate::vault::load_local_vault_records().len();
@@ -327,6 +328,37 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                                         rect { x: "3", y: "14", width: "7", height: "7", rx: "1" }
                                     }
                                     span { class: "sb-vgroup-label", "Panel de control" }
+                                }
+
+                                button {
+                                    class: if current_view == Some(ActiveView::Agent) { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
+                                    aria_current: if current_view == Some(ActiveView::Agent) { "page" } else { "false" },
+                                    title: "Agente que lee, edita y ejecuta en una carpeta de tu equipo",
+                                    onclick: move |_| {
+                                        if let Some(mut s) = is_settings_open {
+                                            s.0.set(false);
+                                        }
+                                        if let Some(mut av) = active_view {
+                                            av.set(ActiveView::Agent);
+                                        }
+                                    },
+                                    svg {
+                                        class: "sb-vgroup-icon",
+                                        view_box: "0 0 24 24",
+                                        fill: "none",
+                                        stroke: "currentColor",
+                                        stroke_width: "2",
+                                        stroke_linecap: "round",
+                                        stroke_linejoin: "round",
+                                        rect { x: "4", y: "8", width: "16", height: "12", rx: "3" }
+                                        path { d: "M12 8V4M9 13v2M15 13v2" }
+                                    }
+                                    span { class: "sb-vgroup-label", "Agente" }
+                                    if agent.is_some_and(|a| a.needs_approval()) {
+                                        span { class: "sb-count", title: "Espera tu permiso", "!" }
+                                    } else if agent.is_some_and(|a| a.is_running()) {
+                                        span { class: "md-spinner", title: "Trabajando" }
+                                    }
                                 }
 
                                 button {

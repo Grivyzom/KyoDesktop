@@ -6025,3 +6025,25 @@ body.light,
 }
 .sidebar-cloud-clear:hover { color: var(--kyo-fg-primary); background-color: var(--kyo-surface-2); }
 .chat-context-clear { margin-left: 2px; padding: 0 2px; font-size: 13px; line-height: 1; color: inherit; cursor: pointer; }
+
+/* ---- Agente (harness) --------------------------------------------------- */
+.ag-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--kyo-fg-secondary); cursor: pointer; }
+.ag-recent { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 12px; max-width: 100%; }
+.ag-recent .dk-btn { max-width: 480px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-progress { font-size: 13px; line-height: 1.6; color: var(--kyo-fg-tertiary); white-space: pre-wrap; }
+.ag-note { font-size: 12.5px; line-height: 1.5; color: var(--kyo-fg-tertiary); overflow-wrap: anywhere; }
+.ag-note.is-error { color: var(--kyo-danger-fg); }
+.ag-tool { border: 1px solid var(--sb-group-border); border-radius: 10px; background-color: var(--sb-group-bg); font-size: 12px; }
+.ag-tool > summary { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; list-style: none; color: var(--kyo-fg-secondary); }
+.ag-tool > summary::-webkit-details-marker { display: none; }
+.ag-tool > summary:focus-visible { outline: 2px solid var(--sb-focus-ring); border-radius: 10px; }
+.ag-tool > summary code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-tool pre, .ag-approval pre { margin: 0; padding: 10px 12px; max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; color: var(--kyo-fg-secondary); }
+.ag-tool pre { border-top: 1px solid var(--sb-group-border); }
+.ag-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.ag-dot.is-busy { background-color: var(--kyo-accent); }
+.ag-dot.is-ok { background-color: var(--kyo-success-fg); }
+.ag-dot.is-error { background-color: var(--kyo-danger-fg); }
+.ag-approval { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 14px; background-color: var(--kyo-card-bg); border: 1px solid var(--kyo-accent-border); font-size: 13px; color: var(--kyo-fg-primary); }
+.ag-approval pre { border-radius: 8px; background-color: var(--sb-group-bg); }
+.ag-approval-actions { display: flex; flex-wrap: wrap; gap: 8px; }
