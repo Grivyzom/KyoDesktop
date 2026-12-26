@@ -3,10 +3,12 @@
 mod command;
 mod files;
 mod search;
+mod web;
 
 pub use command::{kill_running_commands, RunCommand};
 pub use files::{EditFile, ReadFile, WriteFile};
 pub use search::{ListFiles, SearchText};
+pub use web::web_tools;
 
 use crate::permission::Risk;
 use crate::workspace::Workspace;
@@ -88,6 +90,11 @@ pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
     /// Riesgo de esta llamada concreta. Ante una entrada inválida debe devolver el mayor posible.
     fn risk(&self, input: &Value, ctx: &ToolContext) -> Risk;
+    /// La propia herramienta pide el visto bueno del usuario, así que no se pregunta dos veces.
+    /// No la exime del modo Plan.
+    fn asks_user(&self) -> bool {
+        false
+    }
     /// Una línea para mostrar al usuario.
     fn summary(&self, input: &Value) -> String;
     /// Qué cubre «permitir en esta sesión». Por defecto, solo la llamada idéntica.

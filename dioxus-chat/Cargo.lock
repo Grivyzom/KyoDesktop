@@ -3381,6 +3381,7 @@ version = "0.2.0"
 dependencies = [
  "anthropic",
  "async-trait",
+ "eventsource-stream",
  "futures-util",
  "globset",
  "ignore",
@@ -3392,6 +3393,8 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio",
  "tokio-util",
+ "url",
+ "zeroize",
 ]
 
 [[package]]

@@ -15,6 +15,7 @@ use crate::sidecar::{check_cloud_health, check_sidecar_health, SidecarConnection
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SettingsTab {
     KyoConnection,
+    AiModels,
     General,
     About,
 }
@@ -300,7 +301,7 @@ fn get_kyo_session_file_path() -> Option<PathBuf> {
 }
 
 /// Escritura atómica mediante archivo temporal para evitar corrupción en lecturas concurrentes.
-fn write_json_atomic(target: &std::path::Path, content: &str) -> Result<(), String> {
+pub(crate) fn write_json_atomic(target: &std::path::Path, content: &str) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         let _ = std::fs::create_dir_all(parent);
         #[cfg(unix)]
@@ -1480,9 +1481,12 @@ pub fn SettingsModal(mut is_open: Signal<bool>) -> Element {
         target_tab_ctx.as_ref().and_then(|t| t.peek().clone()).unwrap_or(SettingsTab::KyoConnection)
     });
     use_effect(move || {
-        if let Some(ctx) = target_tab_ctx {
-            if let Some(t) = *ctx.read() {
+        if let Some(mut ctx) = target_tab_ctx {
+            let target = *ctx.read();
+            if let Some(t) = target {
                 active_tab.set(t);
+                // Se consume: la próxima apertura normal no debe volver a esta pestaña.
+                ctx.set(None);
             }
         }
     });
@@ -1696,6 +1700,25 @@ pub fn SettingsModal(mut is_open: Signal<bool>) -> Element {
                                 path { d: "M13 2L3 14h9l-1 8 10-12h-9l1-8z" }
                             }
                             span { "Conexión Kyo" }
+                        }
+
+                        button {
+                            class: if *active_tab.read() == SettingsTab::AiModels {
+                                "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 transition-all text-left"
+                            } else {
+                                "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 transition-all text-left cursor-pointer"
+                            },
+                            onclick: move |_| active_tab.set(SettingsTab::AiModels),
+                            svg {
+                                class: "w-4 h-4 flex-none",
+                                view_box: "0 0 24 24",
+                                fill: "none",
+                                stroke: "currentColor",
+                                stroke_width: "2",
+                                circle { cx: "7.5", cy: "15.5", r: "5.5" }
+                                path { d: "M11.5 11.5L21 2M16 7l3 3" }
+                            }
+                            span { "Modelos de IA" }
                         }
 
                         button {
@@ -2075,6 +2098,8 @@ pub fn SettingsModal(mut is_open: Signal<bool>) -> Element {
                                     p { class: "text-[10px] text-zinc-500", "Persistido localmente en %APPDATA%/kyo/session.json y compartido con la extensión desktop y MCP." }
                                 }
                             },
+
+                            SettingsTab::AiModels => rsx! { crate::ai_providers::AiModelsPanel {} },
 
                             SettingsTab::General => {
                                 let search_q = font_search.read().trim().to_lowercase();

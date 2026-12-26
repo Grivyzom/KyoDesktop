@@ -28,6 +28,11 @@ impl Claude {
         Ok(Self::with_client(client, model))
     }
 
+    pub fn with_key(key: &str, model: impl Into<String>) -> Result<Self, ProviderError> {
+        let client = Client::new(key).map_err(|e| ProviderError::Auth(e.to_string()))?;
+        Ok(Self::with_client(client, model))
+    }
+
     pub fn with_client(client: Client, model: impl Into<String>) -> Self {
         Self { client, model: model.into() }
     }

@@ -2,14 +2,17 @@
 //!
 //! El estado vive en el contexto de la app, así que el agente sigue trabajando al cambiar de vista.
 
+use crate::ai_providers::{account, agent_choice, describe_provider, ModelChoice, ModelPicker, ModelSlot};
+use crate::credential_card::CredentialCard;
 use async_trait::async_trait;
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
-use kyo_harness::claude::{Claude, DEFAULT_MODEL};
 use kyo_harness::mcp::{McpClient, TokenSource};
+use kyo_harness::tools::web_tools;
 use kyo_harness::{
-    Agent, AgentError, AgentEvent, AgentOptions, ApprovalRequest, Approver, Block, CancellationToken, Decision,
-    PermissionMode, ProviderError, Risk, Role as MsgRole, Session, SessionSummary, StopCause, ToolContext,
+    Agent, AgentError, AgentEvent, AgentOptions, ApprovalRequest, Approver, Block, CancellationToken,
+    CredentialPrompter, CredentialRequest, Credentials, Decision, PermissionMode, ProviderError, Risk, Role as MsgRole,
+    Session, SessionSummary, StopCause, ToolContext,
     ToolRegistry, Usage, Workspace as Folder,
 };
 use std::path::PathBuf;
@@ -28,11 +31,28 @@ enum Item {
 enum UiMessage {
     Event(AgentEvent),
     Approval(ApprovalRequest, oneshot::Sender<Decision>),
+    Credentials(CredentialRequest, oneshot::Sender<Option<Credentials>>),
 }
 
 struct PendingApproval {
     request: ApprovalRequest,
     reply: oneshot::Sender<Decision>,
+}
+
+struct PendingCredentials {
+    request: CredentialRequest,
+    reply: oneshot::Sender<Option<Credentials>>,
+}
+
+struct UiPrompter(mpsc::UnboundedSender<UiMessage>);
+
+#[async_trait]
+impl CredentialPrompter for UiPrompter {
+    async fn request(&self, request: CredentialRequest) -> Option<Credentials> {
+        let (tx, rx) = oneshot::channel();
+        self.0.send(UiMessage::Credentials(request, tx)).ok()?;
+        rx.await.ok().flatten()
+    }
 }
 
 struct UiApprover(mpsc::UnboundedSender<UiMessage>);
@@ -75,10 +95,13 @@ pub struct AgentState {
     streaming: Signal<bool>,
     running: Signal<bool>,
     pending: Signal<Option<PendingApproval>>,
+    credentials: Signal<Option<PendingCredentials>>,
     usage: Signal<Usage>,
     /// `None` mientras trabaja (lo tiene la tarea) o si aún no hay sesión.
     live: Signal<Option<Live>>,
     resume: Signal<Option<PathBuf>>,
+    /// Modelo de la sesión abierta: no cambia hasta empezar otra.
+    model: Signal<Option<ModelChoice>>,
     cancel: Signal<CancellationToken>,
 }
 
@@ -92,9 +115,11 @@ impl AgentState {
             streaming: Signal::new(false),
             running: Signal::new(false),
             pending: Signal::new(None),
+            credentials: Signal::new(None),
             usage: Signal::new(Usage::default()),
             live: Signal::new(None),
             resume: Signal::new(None),
+            model: Signal::new(None),
             cancel: Signal::new(CancellationToken::new()),
         }
     }
@@ -104,13 +129,14 @@ impl AgentState {
     }
 
     pub fn needs_approval(&self) -> bool {
-        self.pending.read().is_some()
+        self.pending.read().is_some() || self.credentials.read().is_some()
     }
 
     fn reset(mut self) {
         self.items.write().clear();
         self.live.set(None);
         self.resume.set(None);
+        self.model.set(None);
         self.usage.set(Usage::default());
         self.streaming.set(false);
     }
@@ -130,6 +156,8 @@ impl AgentState {
             Ok(session) => {
                 self.reset();
                 self.items.set(items_from(&session));
+                let header = &session.header;
+                self.model.set(Some(ModelChoice { kind: header.provider, model: header.model.clone() }));
                 self.resume.set(Some(path));
             }
             Err(e) => self.note(e, true),
@@ -146,9 +174,17 @@ impl AgentState {
         }
     }
 
+    /// `None`: el usuario prefiere no darlas.
+    fn give_credentials(mut self, given: Option<Credentials>) {
+        if let Some(p) = self.credentials.write().take() {
+            let _ = p.reply.send(given);
+        }
+    }
+
     fn stop(mut self) {
         self.cancel.peek().cancel();
         self.pending.set(None);
+        self.credentials.set(None);
     }
 
     fn send(mut self, prompt: String) {
@@ -163,6 +199,9 @@ impl AgentState {
         let existing = self.live.write().take();
         let resume = self.resume.peek().clone();
         let use_kyo = *self.use_kyo_tools.peek();
+        let current = self.model.peek().clone();
+        let model = current.unwrap_or_else(agent_choice);
+        self.model.set(Some(model.clone()));
         let mode = *self.mode.peek();
 
         spawn_forever(async move {
@@ -170,13 +209,17 @@ impl AgentState {
                 Some(l) => Ok(l),
                 None => tokio::select! {
                     _ = cancel.cancelled() => Err("Detenido.".to_string()),
-                    l = connect(folder, resume, use_kyo) => l,
+                    l = connect(folder, resume, use_kyo, model) => l,
                 },
             };
             let Live { mut agent, events, mut inbox } = match live {
                 Ok(l) => l,
                 Err(e) => {
                     self.note(e, true);
+                    if self.resume.peek().is_none() {
+                        // Aún no hay sesión: se puede elegir otro modelo.
+                        self.model.set(None);
+                    }
                     self.running.set(false);
                     return;
                 }
@@ -201,11 +244,15 @@ impl AgentState {
                 self.receive(message);
             }
             self.pending.set(None);
+            self.credentials.set(None);
             self.streaming.set(false);
             match finished {
                 Ok((agent, result)) => {
                     self.resume.set(agent.session().path().map(Into::into));
-                    self.live.set(Some(Live { agent, events, inbox }));
+                    // Sin acceso, la sesión se reanuda desde el disco para tomar la clave corregida.
+                    if !matches!(result, Err(AgentError::Provider(ProviderError::Auth(_)))) {
+                        self.live.set(Some(Live { agent, events, inbox }));
+                    }
                     if let Some((text, is_error)) = describe(&result) {
                         self.note(text, is_error);
                     }
@@ -224,6 +271,11 @@ impl AgentState {
                 // Si ya se pidió parar, soltar `reply` equivale a rechazar.
                 if !self.cancel.peek().is_cancelled() {
                     self.pending.set(Some(PendingApproval { request, reply }));
+                }
+            }
+            UiMessage::Credentials(request, reply) => {
+                if !self.cancel.peek().is_cancelled() {
+                    self.credentials.set(Some(PendingCredentials { request, reply }));
                 }
             }
             UiMessage::Event(event) => match event {
@@ -269,16 +321,16 @@ impl Default for AgentState {
 }
 
 /// Crea (o reanuda) la sesión sobre la carpeta.
-async fn connect(folder: PathBuf, resume: Option<PathBuf>, use_kyo: bool) -> Result<Live, String> {
+async fn connect(folder: PathBuf, resume: Option<PathBuf>, use_kyo: bool, choice: ModelChoice) -> Result<Live, String> {
     let workspace = Folder::open(&folder)?;
     let session = match resume {
         Some(path) => Session::load(&path)?,
         None => {
             let system = kyo_harness::agent::system_prompt(&workspace);
-            Session::create(&sessions_dir()?, &workspace.display_root(), DEFAULT_MODEL, system)
+            Session::create(&sessions_dir()?, &workspace.display_root(), choice.kind, &choice.model, system)
         }
     };
-    let provider = Claude::from_env(session.header.model.as_str()).map_err(|e| describe_provider(&e))?;
+    let provider = account(choice.kind)?.connect(&choice.model).map_err(|e| describe_provider(&e))?;
     let mut tools = ToolRegistry::local();
     if use_kyo {
         let (server, _) = crate::oauth::ensure_fresh_account_token(false).await?;
@@ -291,8 +343,11 @@ async fn connect(folder: PathBuf, resume: Option<PathBuf>, use_kyo: bool) -> Res
         }
     }
     let (events, inbox) = mpsc::unbounded_channel();
+    for tool in web_tools(Arc::new(UiPrompter(events.clone()))) {
+        tools.add(tool);
+    }
     let agent = Agent::new(
-        Arc::new(provider),
+        provider,
         tools,
         Arc::new(UiApprover(events.clone())),
         ToolContext::new(workspace),
@@ -339,7 +394,11 @@ fn finish_tool(items: &mut [Item], tool_id: &str, text: String, failed: bool) {
 }
 
 fn items_from(session: &Session) -> Vec<Item> {
-    let labels = ToolRegistry::local();
+    // Solo para los nombres: aquí no se ejecuta nada.
+    let mut labels = ToolRegistry::local();
+    for tool in web_tools(Arc::new(UiPrompter(mpsc::unbounded_channel().0))) {
+        labels.add(tool);
+    }
     let mut items = Vec::new();
     for message in session.messages() {
         for block in &message.blocks {
@@ -375,16 +434,6 @@ fn pretty(value: &serde_json::Value) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         None => value.to_string(),
-    }
-}
-
-fn describe_provider(e: &ProviderError) -> String {
-    match e {
-        ProviderError::Auth(detail) => format!(
-            "El agente necesita acceso a la API de Claude. Inicia sesión con `ant auth login` o define \
-             ANTHROPIC_API_KEY, y reinicia Kyo. Detalle: {detail}"
-        ),
-        other => other.to_string(),
     }
 }
 
@@ -450,7 +499,13 @@ pub fn AgentView() -> Element {
                     if running {
                         span { class: "dk-status-pill dk-status-info",
                             span { class: "dk-dot dk-dot-current animate-pulse" }
-                            if state.pending.read().is_some() { "Espera tu permiso" } else { "Trabajando…" }
+                            if state.pending.read().is_some() {
+                                "Espera tu permiso"
+                            } else if state.credentials.read().is_some() {
+                                "Espera que inicies sesión"
+                            } else {
+                                "Trabajando…"
+                            }
                         }
                     }
                 }
@@ -459,6 +514,11 @@ pub fn AgentView() -> Element {
                         span { class: "ch-time", title: "Tokens de entrada (de ellos, en caché) y de salida",
                             "{usage.input_tokens + usage.cached_input_tokens} ({usage.cached_input_tokens}) → {usage.output_tokens}"
                         }
+                    }
+                    if let Some(m) = state.model.read().as_ref() {
+                        span { class: "ch-time", title: "Modelo de esta sesión; para cambiarlo, empieza otra", "{m}" }
+                    } else {
+                        ModelPicker { slot: ModelSlot::Agent, disabled: running }
                     }
                     div { class: "sb-segmented", role: "group", aria_label: "Permisos",
                         for (value, label, help) in [
@@ -501,7 +561,7 @@ pub fn AgentView() -> Element {
                 if folder.is_none() {
                     div { class: "ch-empty",
                         h2 { "¿En qué carpeta trabajamos?" }
-                        p { "El agente lee, edita y ejecuta comandos en tu equipo. Lo que lea se envía a la API de Claude." }
+                        p { "El agente lee, edita y ejecuta comandos en tu equipo. Lo que lea se envía al proveedor del modelo que elijas." }
                         button { class: "dk-btn dk-btn-primary", onclick: pick, "Elegir carpeta" }
                     }
                 } else if !started {
@@ -534,7 +594,7 @@ pub fn AgentView() -> Element {
                         for (i, item) in state.items.read().iter().enumerate() {
                             ItemView { key: "{i}", item: item.clone() }
                         }
-                        if running && !*state.streaming.read() && state.pending.read().is_none() {
+                        if running && !*state.streaming.read() && !state.needs_approval() {
                             div { class: "ch-thinking",
                                 span { class: "dk-dot dk-dot-info animate-pulse" }
                                 "Trabajando…"
@@ -548,6 +608,9 @@ pub fn AgentView() -> Element {
                 div { class: "ch-column",
                     if let Some(p) = state.pending.read().as_ref() {
                         ApprovalCard { request: p.request.clone(), on_decide: move |d| state.decide(d) }
+                    }
+                    if let Some(p) = state.credentials.read().as_ref() {
+                        CredentialCard { request: p.request.clone(), on_done: move |c| state.give_credentials(c) }
                     }
                     div { class: "ch-composer",
                         textarea {

@@ -1,5 +1,6 @@
 //! Sesión en disco: un archivo JSONL de solo adición (cabecera + un mensaje por línea).
 
+use crate::accounts::ProviderKind;
 use crate::message::{Block, Message, Role};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -9,6 +10,9 @@ use std::path::{Path, PathBuf};
 pub struct SessionHeader {
     pub id: String,
     pub workspace: String,
+    /// Con quién se creó: el historial guarda contenido que solo entiende ese proveedor.
+    #[serde(default)]
+    pub provider: ProviderKind,
     pub model: String,
     /// Se guarda para reanudar con el mismo prompt aunque cambien los archivos del proyecto.
     pub system: String,
@@ -37,6 +41,7 @@ impl Session {
         let header = SessionHeader {
             id: String::new(),
             workspace: String::new(),
+            provider: ProviderKind::default(),
             model: String::new(),
             system: system.into(),
             created_at: 0,
@@ -45,7 +50,7 @@ impl Session {
     }
 
     /// El archivo se crea al añadir el primer mensaje.
-    pub fn create(dir: &Path, workspace: &str, model: &str, system: String) -> Self {
+    pub fn create(dir: &Path, workspace: &str, provider: ProviderKind, model: &str, system: String) -> Self {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default();
@@ -55,6 +60,7 @@ impl Session {
             header: SessionHeader {
                 id,
                 workspace: workspace.into(),
+                provider,
                 model: model.into(),
                 system,
                 created_at: now.as_secs(),
@@ -185,7 +191,7 @@ mod tests {
     #[test]
     fn repairs_an_interrupted_session() {
         let dir = TempDir::new();
-        let mut s = Session::create(&dir.0, "C:/x", "m", "sistema".into());
+        let mut s = Session::create(&dir.0, "C:/x", ProviderKind::OpenAi, "m", "sistema".into());
         s.push(Message::user("hola")).unwrap();
         let call = Block::ToolUse { id: "t1".into(), name: "read_file".into(), input: json!({}) };
         s.push(Message::assistant(vec![call], None)).unwrap();
@@ -197,6 +203,7 @@ mod tests {
 
         let loaded = Session::load(&path).unwrap();
         assert_eq!(loaded.header.system, "sistema");
+        assert_eq!(loaded.header.provider, ProviderKind::OpenAi);
         assert_eq!(loaded.messages().len(), 3);
         assert!(matches!(&loaded.messages()[2].blocks[0],
             Block::ToolResult { tool_use_id, is_error: true, .. } if tool_use_id == "t1"));

@@ -274,7 +274,7 @@ async fn claude_round_trip() {
         ToolRegistry::local(),
         Arc::new(Always(Decision::Deny, AtomicU32::new(0))),
         ToolContext::new(Workspace::open(&dir.0).unwrap()),
-        Session::create(&dir.0.join("sesiones"), "w", "m", "sistema".into()),
+        Session::create(&dir.0.join("sesiones"), "w", ProviderKind::Claude, "m", "sistema".into()),
         AgentOptions::default(),
     );
     let stop = agent
@@ -305,4 +305,335 @@ async fn claude_round_trip() {
     // Tras guardar y cargar, la sesión es la misma.
     let loaded = Session::load(agent.session().path().unwrap()).unwrap();
     assert_eq!(loaded.messages(), agent.session().messages());
+}
+
+/// Servidor local que responde lo preparado y guarda lo que recibe.
+async fn fake_api(replies: Vec<(u16, String)>) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        for (status, body) in replies {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut raw = Vec::new();
+            let (head, start, length) = loop {
+                assert!(socket.read_buf(&mut raw).await.unwrap() > 0);
+                if let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&raw[..end]).to_lowercase();
+                    let length = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length: "))
+                        .map_or(0, |n| n.parse::<usize>().unwrap());
+                    break (head, end + 4, length);
+                }
+            };
+            while raw.len() < start + length {
+                assert!(socket.read_buf(&mut raw).await.unwrap() > 0);
+            }
+            log.lock().unwrap().push((head, serde_json::from_slice(&raw[start..]).unwrap_or_default()));
+            let reply = format!(
+                "HTTP/1.1 {status} X\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(reply.as_bytes()).await.unwrap();
+        }
+    });
+    (url, seen)
+}
+
+fn sse(events: &[Value]) -> (u16, String) {
+    (200, events.iter().map(|e| format!("data: {e}\n\n")).collect())
+}
+
+async fn run_with(provider: Arc<dyn Provider>, dir: &TempDir) -> (Agent, String, Result<StopCause, AgentError>) {
+    let text = Arc::new(Mutex::new(String::new()));
+    let sink = text.clone();
+    let mut agent = Agent::new(
+        provider,
+        ToolRegistry::local(),
+        Arc::new(Always(Decision::Deny, AtomicU32::new(0))),
+        ToolContext::new(Workspace::open(&dir.0).unwrap()),
+        Session::in_memory("sistema"),
+        AgentOptions::default(),
+    );
+    let on_event = move |e| {
+        if let AgentEvent::TextDelta(t) = e {
+            sink.lock().unwrap().push_str(&t);
+        }
+    };
+    let stop = agent.run("lee", Arc::new(on_event), CancellationToken::new()).await;
+    let text = text.lock().unwrap().clone();
+    (agent, text, stop)
+}
+
+#[tokio::test]
+async fn openai_round_trip() {
+    let dir = TempDir::new();
+    dir.write("a.txt", "hola");
+    let reasoning = json!({ "type": "reasoning", "id": "rs_1", "encrypted_content": "cifrado", "summary": [] });
+    let function = json!({ "type": "function_call", "id": "fc_1", "call_id": "c1", "name": "read_file",
+        "arguments": "{\"path\":\"a.txt\"}" });
+    let usage = json!({ "input_tokens": 10, "input_tokens_details": { "cached_tokens": 4 }, "output_tokens": 2 });
+    let (url, seen) = fake_api(vec![
+        (503, "{}".into()),
+        sse(&[
+            json!({ "type": "response.created" }),
+            json!({ "type": "response.completed", "response": { "status": "completed", "output": [reasoning, function], "usage": usage } }),
+        ]),
+        sse(&[
+            json!({ "type": "response.output_text.delta", "delta": "Dice " }),
+            json!({ "type": "response.output_text.delta", "delta": "hola" }),
+            json!({ "type": "response.completed", "response": { "status": "completed", "output": [
+                { "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "Dice hola" }] }] } }),
+        ]),
+    ])
+    .await;
+    let provider = Arc::new(kyo_harness::openai::OpenAi::new(url, "sk-x", "modelo"));
+    let (agent, text, stop) = run_with(provider, &dir).await;
+    assert_eq!(stop.unwrap(), StopCause::Done);
+    assert_eq!(text, "Dice hola");
+    assert_eq!(agent.session().messages().last().unwrap().text(), "Dice hola");
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3, "el 503 se reintenta");
+    assert!(seen[0].0.starts_with("post /responses") && seen[0].0.contains("authorization: bearer sk-x"));
+    assert_eq!((&seen[1].1["store"], &seen[1].1["tools"][0]["strict"]), (&json!(false), &json!(false)));
+    let input = seen[2].1["input"].as_array().unwrap();
+    assert_eq!(input[0], json!({ "role": "user", "content": "lee" }));
+    assert_eq!((&input[1], &input[2]), (&reasoning, &function));
+    assert_eq!(input[3], json!({ "type": "function_call_output", "call_id": "c1", "output": "1\thola\n" }));
+}
+
+#[tokio::test]
+async fn chat_completions_round_trip() {
+    let dir = TempDir::new();
+    dir.write("a.txt", "hola");
+    let delta = |d: Value| json!({ "choices": [{ "index": 0, "delta": d }] });
+    let end = |r: &str| json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": r }] });
+    let signature = json!({ "google": { "thought_signature": "firma" } });
+    let (status, mut first) = sse(&[
+        delta(json!({ "tool_calls": [{ "index": 0, "id": "c1", "type": "function", "extra_content": signature,
+            "function": { "name": "read_file", "arguments": "{\"path\":" } }] })),
+        delta(json!({ "tool_calls": [{ "index": 0, "function": { "arguments": "\"a.txt\"}" } }] })),
+        // Segunda llamada con el índice repetido, y final `stop`.
+        delta(json!({ "tool_calls": [{ "index": 0, "id": "c2", "function": { "name": "list_files", "arguments": "{}" } }] })),
+        end("stop"),
+        json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 3 } }),
+    ]);
+    first.push_str("data: [DONE]\n\n");
+    let (url, seen) = fake_api(vec![
+        (status, first),
+        sse(&[delta(json!({ "content": "Dice hola" })), end("stop")]),
+    ])
+    .await;
+    let provider = Arc::new(kyo_harness::chat_completions::ChatCompletions::new("gemini", url, "clave", "modelo"));
+    let (_, text, stop) = run_with(provider, &dir).await;
+    assert_eq!((stop.unwrap(), text.as_str()), (StopCause::Done, "Dice hola"));
+
+    let seen = seen.lock().unwrap();
+    assert!(seen[0].0.starts_with("post /chat/completions"));
+    let messages = seen[1].1["messages"].as_array().unwrap();
+    assert_eq!(messages[0], json!({ "role": "system", "content": "sistema" }));
+    let calls = &messages[2]["tool_calls"];
+    assert_eq!(calls[0]["function"]["arguments"], "{\"path\":\"a.txt\"}");
+    assert_eq!(calls[0]["extra_content"], signature, "Gemini exige su firma de vuelta");
+    assert_eq!(calls[1]["id"], "c2");
+    assert_eq!(messages[3], json!({ "role": "tool", "tool_call_id": "c1", "content": "1\thola\n" }));
+    assert_eq!(messages[4]["content"], "a.txt");
+}
+
+#[tokio::test]
+async fn provider_failures_are_reported() {
+    let dir = TempDir::new();
+    let bad_key = json!([{ "error": { "code": 400, "message": "API key not valid." } }]).to_string();
+    let cut = sse(&[json!({ "choices": [{ "delta": { "content": "a med" } }] })]);
+    let (url, _) = fake_api(vec![(400, bad_key), cut]).await;
+    let provider = Arc::new(kyo_harness::chat_completions::ChatCompletions::new("gemini", url, "x", "m"));
+    let (_, _, stop) = run_with(provider.clone(), &dir).await;
+    assert!(matches!(stop, Err(AgentError::Provider(ProviderError::Auth(_)))));
+    let (agent, _, stop) = run_with(provider, &dir).await;
+    assert!(matches!(stop, Err(AgentError::Provider(ProviderError::Other(_)))));
+    assert_eq!(agent.session().messages().len(), 1, "lo cortado no se guarda");
+}
+
+/// Rellena el formulario con datos fijos, o lo rechaza, y guarda lo que se le pidió.
+struct FakeForm(bool, Mutex<Vec<CredentialRequest>>);
+#[async_trait]
+impl CredentialPrompter for FakeForm {
+    async fn request(&self, request: CredentialRequest) -> Option<Credentials> {
+        self.1.lock().unwrap().push(request);
+        self.0.then(|| {
+            Credentials(vec![
+                (CredentialKind::Username, Secret::new("999".into())),
+                (CredentialKind::Password, Secret::new("Cl&ve \"1\"".into())),
+            ])
+        })
+    }
+}
+
+struct SignInRun {
+    agent: Agent,
+    approver: Arc<Always>,
+    form: Arc<FakeForm>,
+    events: Arc<Mutex<Vec<AgentEvent>>>,
+}
+impl SignInRun {
+    /// Todo lo que el modelo, la interfaz o el disco llegan a ver.
+    fn visible(&self) -> String {
+        let disk = self.agent.session().path().map(|p| std::fs::read_to_string(p).unwrap()).unwrap();
+        format!("{disk}\n{:?}\n{:?}", self.agent.session().messages(), self.events.lock().unwrap())
+    }
+    fn results(&self) -> Vec<(String, bool)> {
+        let blocks = self.agent.session().messages().iter().flat_map(|m| &m.blocks);
+        blocks
+            .filter_map(|b| match b {
+                Block::ToolResult { content, is_error, .. } => Some((content.clone(), *is_error)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+async fn sign_in_run(dir: &TempDir, mode: PermissionMode, accept: bool, calls: Vec<(&str, Value)>) -> SignInRun {
+    let form = Arc::new(FakeForm(accept, Mutex::default()));
+    let approver = Arc::new(Always(Decision::Allow, AtomicU32::new(0)));
+    let mut tools = ToolRegistry::default();
+    kyo_harness::tools::web_tools(form.clone()).into_iter().for_each(|t| tools.add(t));
+    let mut script: Vec<_> =
+        calls.into_iter().map(|(name, input)| (TurnStop::ToolUse, vec![call("1", name, input)])).collect();
+    script.push(done());
+    let mut agent = Agent::new(
+        Arc::new(Script(Mutex::new(script))),
+        tools,
+        approver.clone(),
+        ToolContext::new(Workspace::open(&dir.0).unwrap()),
+        Session::create(&dir.0.join("sesiones"), "w", ProviderKind::Claude, "m", "s".into()),
+        AgentOptions { mode, ..Default::default() },
+    );
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = events.clone();
+    agent.run("entra", Arc::new(move |e| sink.lock().unwrap().push(e)), CancellationToken::new()).await.unwrap();
+    SignInRun { agent, approver, form, events }
+}
+
+/// Como `fake_api`, pero con cabeceras propias y guardando el cuerpo tal cual.
+async fn fake_site(replies: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        for (head, body) in replies {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut raw = Vec::new();
+            loop {
+                let text = String::from_utf8_lossy(&raw).to_string();
+                if let Some((h, b)) = text.split_once("\r\n\r\n") {
+                    let length = h.to_lowercase().lines().find_map(|l| l.strip_prefix("content-length: ").map(|n| n.parse().unwrap()));
+                    if b.len() >= length.unwrap_or(0usize) {
+                        break;
+                    }
+                }
+                assert!(socket.read_buf(&mut raw).await.unwrap() > 0);
+            }
+            log.lock().unwrap().push(String::from_utf8(raw).unwrap());
+            let reply = format!("HTTP/1.1 {head}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            socket.write_all(reply.as_bytes()).await.unwrap();
+        }
+    });
+    (url, seen)
+}
+
+fn login(url: &str, format: &str) -> (&'static str, Value) {
+    let fields = json!([{ "name": "codigo", "kind": "username" }, { "name": "clave", "kind": "password" }]);
+    ("web_sign_in", json!({ "url": format!("{url}/login"), "format": format, "fields": fields, "extra_fields": { "csrf": "abc" } }))
+}
+
+#[tokio::test]
+async fn sign_in_with_cookies_hides_credentials() {
+    let dir = TempDir::new();
+    let echo = "Hola 999 / Cl&ve \"1\" / Cl&amp;ve &quot;1&quot; / Cl%26ve+%221%22".to_string();
+    let (url, seen) = fake_site(vec![
+        ("302 X\r\nset-cookie: sid=galleta-secreta; HttpOnly; Path=/\r\nlocation: /panel", String::new()),
+        ("200 X\r\ncontent-type: text/html", echo),
+        ("200 X\r\ncontent-type: text/html", "datos privados".into()),
+    ])
+    .await;
+    let get = ("web_request", json!({ "url": format!("{url}/datos") }));
+    let r = sign_in_run(&dir, PermissionMode::Ask, true, vec![login(&url, "form"), get]).await;
+
+    let seen = seen.lock().unwrap();
+    assert!(seen[0].starts_with("POST /login") && seen[0].ends_with("csrf=abc&codigo=999&clave=Cl%26ve+%221%22"), "{}", seen[0]);
+    assert!(seen[1].starts_with("GET /panel"));
+    assert!(seen[2].contains("cookie: sid=galleta-secreta"));
+
+    let res = r.results();
+    assert!(res[0].0.ends_with("Hola 999 / [oculto] / [oculto] / [oculto]"), "{}", res[0].0);
+    assert!(res[1].0.ends_with("datos privados") && !res[1].1);
+    let visible = r.visible();
+    for secret in ["ve \\\"1", "ve \"1", "%221%22", "galleta-secreta"] {
+        assert!(!visible.contains(secret), "se filtró {secret}");
+    }
+    // El formulario enseña el destino real y hace de permiso; solo se pregunta por la lectura.
+    let asked = r.form.1.lock().unwrap();
+    assert_eq!((asked[0].origin.as_str(), asked[0].url.clone()), (url.as_str(), format!("{url}/login")));
+    assert_eq!(r.approver.1.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn sign_in_with_token_hides_it() {
+    let dir = TempDir::new();
+    let ok = json!({ "ok": true, "message": "Bienvenido", "data": { "token": "tok-123", "refresh_token": "ref-456" } });
+    let (url, seen) = fake_site(vec![
+        ("200 X\r\ncontent-type: application/json", ok.to_string()),
+        ("200 X\r\ncontent-type: application/json", json!({ "eco": "tok-123", "access_token": "otro-789" }).to_string()),
+    ])
+    .await;
+    let get = ("web_request", json!({ "url": format!("{url}/yo") }));
+    let r = sign_in_run(&dir, PermissionMode::Ask, true, vec![login(&url, "json"), get]).await;
+
+    let seen = seen.lock().unwrap();
+    let body: Value = serde_json::from_str(seen[0].split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body, json!({ "csrf": "abc", "codigo": "999", "clave": "Cl&ve \"1\"" }));
+    assert!(seen[1].contains("authorization: Bearer tok-123"));
+    assert!(r.results()[0].0.contains("Bienvenido"));
+    let visible = r.visible();
+    for secret in ["tok-123", "ref-456", "otro-789", "Cl&ve"] {
+        assert!(!visible.contains(secret), "se filtró {secret}");
+    }
+}
+
+/// Ni las credenciales ni la sesión salen del sitio que vio el usuario.
+#[tokio::test]
+async fn sign_in_stays_on_its_site() {
+    let dir = TempDir::new();
+    let (other, leaked) = fake_site(vec![("200 X", String::new()), ("200 X", "otro".into())]).await;
+    let to = format!("{other}/robo?code=codigo-secreto");
+    let head: &'static str = format!("307 X\r\nset-cookie: sid=galleta-secreta\r\nlocation: {to}").leak();
+    let (url, _) = fake_site(vec![(head, String::new())]).await;
+    let get = ("web_request", json!({ "url": format!("{other}/x") }));
+    let r = sign_in_run(&dir, PermissionMode::Ask, true, vec![login(&url, "form"), get]).await;
+    let leaked = leaked.lock().unwrap();
+    assert_eq!(leaked.len(), 1);
+    assert!(leaked[0].starts_with("GET /x") && !leaked[0].contains("galleta-secreta"));
+    assert!(r.results()[0].0.contains("no se siguió"));
+    assert!(!r.visible().contains("codigo-secreto"));
+}
+
+#[tokio::test]
+async fn sign_in_can_be_declined_or_blocked() {
+    let dir = TempDir::new();
+    let (url, seen) = fake_site(vec![("200 X", String::new())]).await;
+    let declined = sign_in_run(&dir, PermissionMode::Ask, false, vec![login(&url, "form")]).await;
+    assert!(declined.results()[0].1);
+    let plan = sign_in_run(&dir, PermissionMode::Plan, true, vec![login(&url, "form")]).await;
+    let insecure = sign_in_run(&dir, PermissionMode::Ask, true, vec![login("http://a.com", "form")]).await;
+    for r in [&plan, &insecure] {
+        assert!(r.results()[0].1);
+        assert!(r.form.1.lock().unwrap().is_empty(), "no debe llegar a pedir datos");
+    }
+    assert!(seen.lock().unwrap().is_empty());
 }

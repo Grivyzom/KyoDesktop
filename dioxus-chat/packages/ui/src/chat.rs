@@ -337,17 +337,19 @@ pub fn ChatContainer() -> Element {
             None => trimmed.clone(),
         };
         let target_id = assistant_id.clone();
+        // Con un modelo propio se habla directo con su proveedor, sin pasar por el backend de Kyō.
+        // Solo recibe lo que se ve en el chat: ni la música que suena ni otro contexto añadido.
+        let direct = crate::ai_providers::chat_choice()
+            .map(|choice| (choice, crate::ai_providers::direct_history(&messages.peek())));
 
         // Spawn non-blocking background streaming task
         let task = spawn(async move {
-            let res = stream_kyo_ask(
-                prompt_clone,
-                history,
-                target_id.clone(),
-                messages,
-                is_generating,
-            )
-            .await;
+            let res = match direct {
+                Some((choice, history)) => {
+                    crate::ai_providers::stream_direct(choice, history, target_id.clone(), messages).await
+                }
+                None => stream_kyo_ask(prompt_clone, history, target_id.clone(), messages, is_generating).await,
+            };
 
             if let Err(err) = res {
                 eprintln!("[Kyo Stream Error] {err}");
@@ -431,6 +433,10 @@ pub fn ChatContainer() -> Element {
 
                 div {
                     class: "ch-header-actions",
+                    crate::ai_providers::ModelPicker {
+                        slot: crate::ai_providers::ModelSlot::Chat,
+                        disabled: *is_generating.read(),
+                    }
                     if let Some(mut av) = active_view {
                         div {
                             class: "sb-connected",
@@ -505,7 +511,11 @@ pub fn MessageList(
                 div {
                     class: "ch-empty",
                     h2 { "¿En qué trabajamos hoy?" }
-                    p { "Pregunta sobre tus espacios y bóvedas, pide código o dicta tu mensaje con el micrófono." }
+                    if let Some(choice) = crate::ai_providers::chat_choice() {
+                        p { "Hablas directamente con {choice}, con tu API key. No ve tus espacios ni bóvedas; para eso, elige «IA de Kyō»." }
+                    } else {
+                        p { "Pregunta sobre tus espacios y bóvedas, pide código o dicta tu mensaje con el micrófono." }
+                    }
                 }
             } else {
                 div {

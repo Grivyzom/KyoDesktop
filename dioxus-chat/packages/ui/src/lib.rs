@@ -12,6 +12,9 @@ pub use echo::Echo;
 pub mod chat;
 pub use chat::*;
 
+pub mod ai_providers;
+
+mod credential_card;
 pub mod agent_view;
 pub use agent_view::{AgentState, AgentView};
 

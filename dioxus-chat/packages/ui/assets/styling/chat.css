@@ -6047,3 +6047,14 @@ body.light,
 .ag-approval { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 14px; background-color: var(--kyo-card-bg); border: 1px solid var(--kyo-accent-border); font-size: 13px; color: var(--kyo-fg-primary); }
 .ag-approval pre { border-radius: 8px; background-color: var(--sb-group-bg); }
 .ag-approval-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ag-cred-backdrop { position: fixed; z-index: 200; }
+.ag-cred-title { font-size: 16px; font-weight: 600; color: var(--kyo-fg-primary); overflow-wrap: anywhere; }
+.ag-cred-url { font-size: 12px; color: var(--kyo-fg-primary); overflow-wrap: anywhere; }
+.ag-cred-note { font-size: 12.5px; line-height: 1.5; color: var(--kyo-fg-secondary); }
+
+/* ---- Modelos de IA (API keys) ------------------------------------------- */
+.ai-picker { max-width: 240px; }
+.ai-card { display: flex; flex-direction: column; gap: 10px; }
+.ai-card-head, .ai-row { display: flex; align-items: center; gap: 8px; }
+.ai-card-end { margin-left: auto; }
+.ai-model { flex: 1; min-width: 0; max-width: none; height: 32px; }
