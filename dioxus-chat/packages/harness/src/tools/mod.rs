@@ -1,10 +1,12 @@
 //! Contrato de herramienta y registro.
 
+mod analysis;
 mod command;
 mod files;
 mod search;
 mod web;
 
+pub use analysis::analysis_tools;
 pub use command::{kill_running_commands, RunCommand};
 pub use files::{EditFile, ReadFile, WriteFile};
 pub use search::{ListFiles, SearchText};
@@ -112,7 +114,7 @@ pub struct ToolRegistry {
 }
 
 impl ToolRegistry {
-    /// Herramientas locales: archivos, búsqueda y comandos.
+    /// Herramientas locales: archivos, búsqueda, comandos y análisis de código y binarios.
     pub fn local() -> Self {
         let mut r = Self::default();
         r.add(Arc::new(ReadFile));
@@ -121,6 +123,7 @@ impl ToolRegistry {
         r.add(Arc::new(ListFiles));
         r.add(Arc::new(SearchText));
         r.add(Arc::new(RunCommand));
+        analysis_tools().into_iter().for_each(|t| r.add(t));
         r
     }
 

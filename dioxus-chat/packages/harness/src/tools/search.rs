@@ -30,7 +30,7 @@ struct SearchInput {
     ignore_case: bool,
 }
 
-fn matcher(glob: Option<&str>) -> Result<Option<GlobMatcher>, String> {
+pub(super) fn matcher(glob: Option<&str>) -> Result<Option<GlobMatcher>, String> {
     let Some(glob) = glob.map(str::trim).filter(|g| !g.is_empty()) else { return Ok(None) };
     // Un patrón sin carpeta vale a cualquier profundidad.
     let glob = if glob.contains('/') { glob.to_string() } else { format!("**/{glob}") };
@@ -42,7 +42,7 @@ fn matcher(glob: Option<&str>) -> Result<Option<GlobMatcher>, String> {
 }
 
 /// Recorre archivos respetando .gitignore, sin seguir enlaces y sin los ocultos ni los sensibles.
-fn walk<'a>(
+pub(super) fn walk<'a>(
     ws: &'a Workspace,
     base: &Path,
     glob: Option<GlobMatcher>,
@@ -65,7 +65,7 @@ fn walk<'a>(
 }
 
 /// Ejecuta un recorrido en un hilo aparte y lo detiene si se suelta el futuro.
-async fn blocking<F>(f: F) -> ToolOutput
+pub(super) async fn blocking<F>(f: F) -> ToolOutput
 where
     F: FnOnce(&AtomicBool) -> Result<String, String> + Send + 'static,
 {
@@ -79,12 +79,12 @@ where
     let _guard = StopOnDrop(stop.clone());
     match tokio::task::spawn_blocking(move || f(&stop)).await {
         Ok(r) => r.into(),
-        Err(e) => ToolOutput::error(format!("Falló la búsqueda: {e}")),
+        Err(e) => ToolOutput::error(format!("Falló la operación: {e}")),
     }
 }
 
 /// Listar o buscar dentro de una carpeta sensible pedida de forma explícita sí se pregunta.
-fn base_risk(input: &Value, ctx: &ToolContext) -> Risk {
+pub(super) fn base_risk(input: &Value, ctx: &ToolContext) -> Risk {
     match ctx.workspace.resolve(text(input, "path")) {
         Ok(p) if !ctx.workspace.is_sensitive(&p) => Risk::Read,
         _ => Risk::Sensitive,

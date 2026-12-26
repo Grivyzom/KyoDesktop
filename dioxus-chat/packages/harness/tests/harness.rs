@@ -286,7 +286,7 @@ async fn claude_round_trip() {
     let requests = api.requests();
     let (one, two) = (requests[0].json(), requests[1].json());
     assert_eq!(one["model"], "claude-opus-5-6");
-    assert_eq!(one["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(one["tools"].as_array().unwrap().len(), ToolRegistry::local().specs().len());
     // Prefijo idéntico entre turnos: condición de la caché y del razonamiento firmado.
     assert_eq!((&one["system"], &one["tools"]), (&two["system"], &two["tools"]));
     assert_eq!(one["messages"][0], two["messages"][0]);

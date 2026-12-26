@@ -11,12 +11,17 @@ path = "src/lib.rs"
 [dependencies]
 anthropic = "0.5.0"
 async-trait = "0.1.92"
+cpp_demangle = "0.6.0"
 eventsource-stream = "0.2"
 futures-util = "0.3.34"
 globset = "0.4.22"
+iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
 ignore = "0.4.35"
+msvc-demangler = "0.11.0"
+object = { version = "0.41.1", default-features = false, features = ["std", "read_core", "pe", "elf", "macho", "coff"] }
 regex = "1.13.2"
 reqwest = { version = "0.12", features = ["json", "stream", "cookies"] }
+rustc-demangle = "0.1.28"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10"
