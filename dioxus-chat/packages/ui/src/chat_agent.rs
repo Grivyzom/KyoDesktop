@@ -9,7 +9,7 @@ use crate::credential_card::CredentialCard;
 use dioxus::core::ScopeId;
 use dioxus::prelude::*;
 use kyo_harness::agent::{chat_prompt, ChatScope};
-use kyo_harness::tools::{sources_in, web_search, web_tools, WEB_SEARCH};
+use kyo_harness::tools::{browser_tools, computer_tools, sources_in, web_search, web_tools, WEB_SEARCH};
 use kyo_harness::{
     Agent, AgentError, AgentEvent, AgentOptions, CancellationToken, Decision, Message as ModelMessage, ProviderAccount,
     ProviderError, ProviderKind, Session, Source, StopCause, ToolContext, ToolRegistry, Workspace,
@@ -77,13 +77,14 @@ impl ChatAgent {
             Some(l) if l.account == account && l.model == choice.model && l.link == link && l.known + 1 == visible => l,
             _ => connect(&account, &choice.model, &link, &history, true).await?,
         };
+        let any_model = matches!(account.kind, ProviderKind::Compatible | ProviderKind::NearAi);
         let mut target = Target { id: target_id, messages, new_paragraph: false };
         let result = loop {
             let (back, result) = self.run(live, &prompt, &mut target).await?;
             live = back;
             match &result {
                 // Muchos modelos de servidores compatibles (p. ej. Ollama) no admiten herramientas.
-                Err(e) if live.tools && account.kind == ProviderKind::Compatible && rejects_tools(e) => {
+                Err(e) if live.tools && any_model && rejects_tools(e) => {
                     live = connect(&account, &choice.model, &link, &history, false).await?;
                 }
                 _ => break result,
@@ -249,6 +250,9 @@ async fn connect(
             add_kyo_tools(&mut registry).await?;
         }
         for tool in web_tools(Arc::new(UiPrompter(events.clone()))) {
+            registry.add(tool);
+        }
+        for tool in browser_tools().into_iter().chain(computer_tools()) {
             registry.add(tool);
         }
         if let Some(tool) = web_search(provider.clone()) {

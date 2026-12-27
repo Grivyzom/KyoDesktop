@@ -1,13 +1,17 @@
 //! Contrato de herramienta y registro.
 
 mod analysis;
+mod browser;
 mod command;
+#[cfg(windows)]
+mod computer;
 mod files;
 mod search;
 mod web;
 mod web_search;
 
 pub use analysis::analysis_tools;
+pub use browser::browser_tools;
 pub use command::{kill_running_commands, RunCommand};
 pub use files::{EditFile, ReadFile, WriteFile};
 pub use search::{ListFiles, SearchText};
@@ -186,6 +190,26 @@ impl Tool for AskFirst {
     async fn run(&self, input: Value, ctx: &ToolContext) -> ToolOutput {
         self.0.run(input, ctx).await
     }
+}
+
+/// Ratón, teclado y ventanas del equipo. De momento solo en Windows.
+pub fn computer_tools() -> Vec<Arc<dyn Tool>> {
+    #[cfg(windows)]
+    return computer::computer_tools();
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
+/// El nombre de un botón anuncia algo que cuesta dinero, llega a otras personas o no tiene vuelta atrás.
+pub(crate) fn consequential(label: &str) -> bool {
+    const WORDS: [&str; 44] = [
+        "comprar", "compra", "pagar", "pago", "donar", "suscribirse", "suscribirme", "contratar", "transferir", "retirar",
+        "enviar", "publicar", "responder", "compartir", "invitar", "eliminar", "borrar", "vaciar", "confirmar",
+        "autorizar", "instalar", "desinstalar", "restablecer", "formatear", "buy", "purchase", "pay", "checkout",
+        "order", "donate", "subscribe", "transfer", "withdraw", "send", "publish", "post", "reply", "share", "delete",
+        "remove", "confirm", "authorize", "install", "uninstall",
+    ];
+    label.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| WORDS.contains(&w))
 }
 
 pub(crate) fn parse<T: serde::de::DeserializeOwned>(input: Value) -> Result<T, String> {

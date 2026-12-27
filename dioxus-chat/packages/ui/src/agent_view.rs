@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use kyo_harness::mcp::{McpClient, TokenSource};
-use kyo_harness::tools::{sources_in, web_search, web_tools, WEB_SEARCH};
+use kyo_harness::tools::{browser_tools, computer_tools, sources_in, web_search, web_tools, WEB_SEARCH};
 use kyo_harness::{
     Agent, AgentError, AgentEvent, AgentOptions, ApprovalRequest, Approver, Block, CancellationToken,
     CredentialPrompter, CredentialRequest, Credentials, Decision, PermissionMode, ProviderError, Risk, Role as MsgRole,
@@ -353,6 +353,9 @@ async fn connect(folder: PathBuf, resume: Option<PathBuf>, use_kyo: bool, choice
     for tool in web_tools(Arc::new(UiPrompter(events.clone()))) {
         tools.add(tool);
     }
+    for tool in browser_tools().into_iter().chain(computer_tools()) {
+        tools.add(tool);
+    }
     if let Some(tool) = web_search(provider.clone()) {
         tools.add(tool);
     }
@@ -430,6 +433,9 @@ fn items_from(session: &Session) -> Vec<Item> {
     // Solo para los nombres: aquí no se ejecuta nada.
     let mut labels = ToolRegistry::local();
     for tool in web_tools(Arc::new(UiPrompter(mpsc::unbounded_channel().0))) {
+        labels.add(tool);
+    }
+    for tool in browser_tools().into_iter().chain(computer_tools()) {
         labels.add(tool);
     }
     let mut items = Vec::new();
@@ -722,7 +728,9 @@ fn ItemView(item: Item) -> Element {
 
 #[component]
 pub(crate) fn ApprovalCard(request: ApprovalRequest, on_decide: EventHandler<Decision>) -> Element {
+    let control = request.tool.starts_with("browser_") || request.tool.starts_with("computer_");
     let title = match request.risk {
+        Risk::Sensitive if control => "Esta acción puede tener consecuencias. ¿Permitir?",
         Risk::Sensitive => "Toca un archivo sensible. ¿Permitir?",
         Risk::Execute => "¿Permitir esta ejecución?",
         Risk::ReadPrivate => "¿Permitir leer tus archivos?",
@@ -733,6 +741,10 @@ pub(crate) fn ApprovalCard(request: ApprovalRequest, on_decide: EventHandler<Dec
         section { class: "ag-approval", role: "alertdialog", aria_label: title,
             strong { "{title}" }
             code { "{request.tool}" }
+            // Los datos de estas herramientas son números de elemento: solos no dicen qué se va a hacer.
+            if control {
+                p { "{request.summary}" }
+            }
             pre { "{detail}" }
             p { class: "ag-cred-note", "«Permitir en esta sesión» cubre: {request.grant_covers}." }
             div { class: "ag-approval-actions",
