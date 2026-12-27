@@ -6029,6 +6029,10 @@ body.light,
 .sidebar-container .sidebar-search-box { padding: 0; }
 .sidebar-container .sidebar-search-icon { left: 14px; }
 .sb-chats-head .sidebar-search-input { padding-left: 36px; }
+.sidebar-container .sidebar-search-input { border-color: transparent; background-color: var(--sb-item-hover-bg); }
+.sidebar-container .sidebar-search-input:focus { border-color: var(--kyo-accent); }
+.sidebar-container .sidebar-dock { border-top-color: var(--kyo-sidebar-border); }
+.sidebar-container .sidebar-dock .sb-connected, .sidebar-container .sidebar-dock .sb-segmented { border: none; }
 .sb-chats .sidebar-section-title { padding: 6px 9px 2px; }
 .sb-chats section > .sidebar-inline-link { margin-left: 25px; }
 .sb-children .sidebar-inline-link { margin-left: 1px; }

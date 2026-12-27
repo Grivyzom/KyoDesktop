@@ -577,6 +577,22 @@ pub fn write_input(id: u64, data: &[u8]) {
     }
 }
 
+/// Copia texto al portapapeles del sistema.
+pub fn write_clipboard(text: String) -> Result<(), String> {
+    arboard::Clipboard::new()
+        .and_then(|mut c| c.set_text(text))
+        .map_err(|e| format!("No se pudo copiar al portapapeles: {e}"))
+}
+
+/// Texto del portapapeles; vacío si contiene otra cosa (una imagen, por ejemplo).
+pub fn read_clipboard() -> Result<String, String> {
+    match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+        Ok(text) => Ok(text),
+        Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
+        Err(e) => Err(format!("No se pudo leer el portapapeles: {e}")),
+    }
+}
+
 /// Redimensiona el pseudoterminal.
 pub fn resize(id: u64, cols: u16, rows: u16) {
     let mut map = SESSIONS.lock().unwrap();

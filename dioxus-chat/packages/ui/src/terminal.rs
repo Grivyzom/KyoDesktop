@@ -42,6 +42,8 @@ enum JsMsg {
     Input { tab: u64, data: String },
     Binary { tab: u64, data: String },
     Resize { tab: u64, cols: u16, rows: u16 },
+    Copy { tab: u64, text: String },
+    Paste { tab: u64 },
 }
 
 /// Ejecuta una función bloqueante en un hilo aparte y espera su resultado.
@@ -139,9 +141,18 @@ async fn run_session(tabs: Signal<Vec<TermTab>>, bridge: Signal<Option<document:
     }
 }
 
+/// Muestra un error dentro de la terminal sin dar la sesión por terminada.
+fn show_error(bridge: Signal<Option<document::Eval>>, tab: u64, msg: &str) {
+    if let Some(b) = bridge.peek().as_ref() {
+        let _ = b.send(serde_json::json!({ "op": "status", "tab": tab, "text": format!("\r\n\x1b[31m{msg}\x1b[0m\r\n") }));
+    }
+}
+
 fn new_tab(mut tabs: Signal<Vec<TermTab>>, mut active: Signal<Option<u64>>, bridge: Signal<Option<document::Eval>>, catalog: &TerminalCatalog, spec: TermSpec) {
     let id = NEXT_TAB.fetch_add(1, Ordering::Relaxed);
     let title = spec.title(catalog);
+    // PSReadLine ya implementa Ctrl+Z / Ctrl+Y.
+    let native_undo = matches!(&spec, TermSpec::Shell { id, .. } if id != "cmd");
     tabs.write().push(TermTab {
         id,
         title,
@@ -151,7 +162,7 @@ fn new_tab(mut tabs: Signal<Vec<TermTab>>, mut active: Signal<Option<u64>>, brid
     });
     active.set(Some(id));
     if let Some(b) = bridge.peek().as_ref() {
-        let _ = b.send(serde_json::json!({ "op": "create", "tab": id }));
+        let _ = b.send(serde_json::json!({ "op": "create", "tab": id, "native_undo": native_undo }));
     }
 }
 
@@ -266,6 +277,27 @@ pub fn TerminalView() -> Element {
                         if let Some(s) = session_of(tabs, tab) {
                             backend::resize(s, cols, rows);
                         }
+                    }
+                    JsMsg::Copy { tab, text } => {
+                        spawn(async move {
+                            let res = run_blocking(move || backend::write_clipboard(text)).await;
+                            if let Some(Err(e)) = res {
+                                show_error(bridge, tab, &e);
+                            }
+                        });
+                    }
+                    JsMsg::Paste { tab } => {
+                        spawn(async move {
+                            match run_blocking(backend::read_clipboard).await {
+                                Some(Ok(text)) if !text.is_empty() => {
+                                    if let Some(b) = bridge.peek().as_ref() {
+                                        let _ = b.send(serde_json::json!({ "op": "paste", "tab": tab, "text": text }));
+                                    }
+                                }
+                                Some(Err(e)) => show_error(bridge, tab, &e),
+                                _ => {}
+                            }
+                        });
                     }
                 }
             }
