@@ -33,6 +33,11 @@ pub use workspace_view::SpaceView;
 pub mod dashboard;
 pub use dashboard::*;
 
+pub mod single_instance;
+pub use single_instance::*;
+
+mod child_job;
+
 pub mod sidecar;
 pub use sidecar::*;
 

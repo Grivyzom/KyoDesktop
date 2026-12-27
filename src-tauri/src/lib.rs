@@ -961,6 +961,20 @@ pub fn restore_avatar(app: &tauri::AppHandle) {
     }
 }
 
+/// Se intentó abrir otro Kyo-agent: mostrar el que ya existe.
+fn on_second_launch(app: &tauri::AppHandle) {
+    if is_settings_open() {
+        // Ajustes usa la misma ventana: enfocarla sin descartar lo que se esté editando.
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    } else {
+        restore_avatar(app);
+    }
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Conexión con Dioxus Chat: Detección, Enfoque y Lanzamiento de Ventana
 // ──────────────────────────────────────────────────────────────────────────────
@@ -1473,6 +1487,11 @@ fn handle_app_menu_action(app: &tauri::AppHandle, id: &str) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        // Regla: un solo avatar. Debe ser el primer plugin para que un segundo Kyo-agent termine
+        // antes de crear ventana, bandeja o sidecar; aquí el original vuelve a mostrarse.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            on_second_launch(app);
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
         .manage(sidecar::SidecarState::default())

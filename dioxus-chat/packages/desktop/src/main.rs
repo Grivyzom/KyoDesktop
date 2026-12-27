@@ -17,11 +17,22 @@ use dioxus::desktop::{Config, LogicalPosition, LogicalSize, WindowBuilder};
 const MAIN_CSS: &str = include_str!("../assets/main.css");
 const CHAT_CSS: &str = include_str!("../../ui/assets/styling/chat.css");
 
+/// También lo usan la regla de instancia única y Kyo-agent para localizar la ventana.
+#[cfg(feature = "desktop")]
+const WINDOW_TITLE: &str = "Kyo Desktop";
+
 fn main() {
     // Modo helper elevado de la terminal (relanzado vía UAC): puentea un ConPTY de administrador
     // hacia la app por named pipes y nunca abre ventana.
     if let Some(code) = ui::run_terminal_helper_if_requested() {
         std::process::exit(code);
+    }
+
+    // Regla: una sola ventana de Kyo Desktop. Va después del helper elevado, que es otro proceso
+    // legítimo del mismo ejecutable, y antes de crear ventana o sidecar.
+    #[cfg(feature = "desktop")]
+    if ui::acquire_single_instance(WINDOW_TITLE) == ui::InstanceRole::Secondary {
+        return;
     }
 
     #[cfg(feature = "desktop")]
@@ -38,7 +49,7 @@ fn main() {
         // 2. Configure borderless window with explicit position to prevent Dioxus's
         // resume_from_state from restoring off-screen (-32000, -32000) coordinates.
         let window = WindowBuilder::new()
-            .with_title("Kyo Desktop")
+            .with_title(WINDOW_TITLE)
             .with_decorations(false)
             .with_resizable(true)
             .with_always_on_top(false)

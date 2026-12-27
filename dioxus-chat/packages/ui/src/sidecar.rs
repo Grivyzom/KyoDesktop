@@ -218,6 +218,10 @@ pub fn spawn_sidecar_service(mut sidecar_state: Signal<SidecarState>) {
 
     match cmd.spawn() {
         Ok(mut child) => {
+            // El botón X lo termina; esto cubre cualquier otra forma de cerrarse la app.
+            if let Err(e) = crate::child_job::bind_to_app_lifetime(&child) {
+                eprintln!("[Sidecar] go-server podría quedar huérfano al cerrar: {e}");
+            }
             let stdout = child.stdout.take();
 
             // Guardar child en mutex global para cierre garantizado al salir.
