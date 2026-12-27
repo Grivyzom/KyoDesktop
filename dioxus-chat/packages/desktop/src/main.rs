@@ -2,12 +2,12 @@
 
 use dioxus::prelude::*;
 use ui::{
-    AgentState, AgentView,
+    AgentState, AgentView, Chats,
     detect_windows_theme_is_dark, load_font_family, load_theme_mode, load_theme_preference,
     load_downloads_dir, spawn_music_monitor, spawn_sidecar_service, terminate_sidecar, ActiveView,
     AppDownloadsDir, AppFont, DevModulesState, AppTheme, AppThemeMode, ChatContainer, Dashboard, IsSettingsOpen,
     KyoCloud, ModulesView, MusicContext, ProjectsView, SettingsModal, SettingsTab, Sidebar, SidecarState,
-    TerminalView, ThemePreference, ServerTerminal, SpaceView, TerminalContext, shutdown_all_terminal_processes, VaultView, Workspace,
+    TerminalView, ThemePreference, ServerTerminal, SpaceView, TerminalContext, shutdown_all_terminal_processes, VaultView,
 };
 
 
@@ -215,7 +215,9 @@ fn TitleBar() -> Element {
 #[component]
 fn App() -> Element {
     let active_view = use_context_provider(|| Signal::new(ActiveView::Dashboard));
-    let _workspaces = use_context_provider(|| Signal::new(Vec::<Workspace>::new()));
+    // Las conversaciones siguen respondiendo aunque se cambie de vista
+    let chats = use_context_provider(Chats::new);
+    use_hook(move || chats.load());
     // Estado compartido de la conexión con Kyō Web (Dashboard ↔ Sidebar); sobrevive al cambio de vista
     let _kyo_cloud = use_context_provider(KyoCloud::new);
     // Catálogo e instalaciones de módulos: vive aquí para que una instalación siga al cambiar de vista

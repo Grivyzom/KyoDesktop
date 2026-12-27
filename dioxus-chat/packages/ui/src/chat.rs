@@ -8,11 +8,13 @@
 //! - Resilient error handling with retry capability and graceful UI fallbacks.
 //! - Responsive Tailwind CSS dark-mode layout with sticky auto-expanding input bar.
 
+use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
+use crate::chats::{use_chats, ChatLink, OpenChat};
 use crate::voice::{start_transcription, stop_transcription, AudioWaveBars, VoiceState};
 use crate::music::{trigger_music_action, use_music_context};
 
@@ -75,7 +77,7 @@ pub struct ErrorPayload {
 // ============================================================================
 
 /// Represents the role of a message participant in the LLM conversation.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Role {
     User,
     Assistant,
@@ -83,7 +85,7 @@ pub enum Role {
 }
 
 /// Lifecycle status of an individual message.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum MessageStatus {
     Sending,
     Sent,
@@ -92,7 +94,7 @@ pub enum MessageStatus {
 }
 
 /// Agent tool or function invocation structure.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolCall {
     pub id: String,
     /// Identificador de la herramienta; `name` es lo que se muestra.
@@ -104,7 +106,7 @@ pub struct ToolCall {
 }
 
 /// Represents a chat message within the conversation thread.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub id: String,
     pub role: Role,
@@ -148,13 +150,11 @@ impl Message {
         )
     }
 
-    /// Formats the unix timestamp into a readable HH:MM:SS format without external datetime crates.
+    /// Hora local; con la fecha si no es de hoy.
     pub fn formatted_time(&self) -> String {
-        let secs = self.timestamp % 86400;
-        let hours = (secs / 3600) % 24;
-        let minutes = (secs % 3600) / 60;
-        let seconds = secs % 60;
-        format!("{hours:02}:{minutes:02}:{seconds:02}")
+        let Some(time) = crate::chats::local_time(self.timestamp) else { return String::new() };
+        let today = time.date_naive() == chrono::Local::now().date_naive();
+        time.format(if today { "%H:%M" } else { "%d/%m/%Y %H:%M" }).to_string()
     }
 }
 
@@ -174,16 +174,13 @@ fn current_timestamp_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// Triggers smooth scrolling to the bottom of the message viewport via Dioxus JS evaluation.
-pub fn trigger_auto_scroll() {
-    let _ = document::eval(
-        r#"
-        const el = document.getElementById("chat-scroll-container");
-        if (el) {
-            el.scrollTop = el.scrollHeight;
-        }
-        "#,
-    );
+/// Baja al final de la conversación. Sin `force`, solo si el usuario ya estaba cerca, para no
+/// interrumpir su lectura.
+fn scroll_to_end(force: bool) {
+    let _ = document::eval(&format!(
+        "requestAnimationFrame(() => {{ const e = document.getElementById('chat-scroll-container'); \
+         if (e && ({force} || e.scrollHeight - e.scrollTop - e.clientHeight < 240)) e.scrollTop = e.scrollHeight; }});"
+    ));
 }
 
 // ============================================================================
@@ -192,19 +189,24 @@ pub fn trigger_auto_scroll() {
 
 const CHAT_CSS: &str = include_str!("../assets/styling/chat.css");
 
-/// Main layout shell with split viewport (header, scrollable message stream, and sticky input dock).
+/// Conversación actual.
 #[component]
 pub fn ChatContainer() -> Element {
-    let active_view = try_use_context::<Signal<crate::models::ActiveView>>();
+    let chat = use_chats().current();
+    rsx! {
+        // En una lista, porque solo ahí la clave hace que cada conversación tenga su propia vista.
+        for chat in [chat] {
+            ChatPane { key: "{chat.id}", chat }
+        }
+    }
+}
+
+/// Main layout shell with split viewport (header, scrollable message stream, and sticky input dock).
+#[component]
+fn ChatPane(chat: OpenChat) -> Element {
+    let chats = use_chats();
     let mut music_ctx = use_music_context();
-
-    // Reactive root states: No hardcoded chats or mock messages
-    let mut messages = use_signal(Vec::<Message>::new);
-
-    let agent = crate::chat_agent::use_chat_agent();
-    let mut is_generating = use_signal(|| false);
-    let mut input_text = use_signal(String::new);
-    let mut generation_task: Signal<Option<dioxus::dioxus_core::Task>> = use_signal(|| None);
+    let OpenChat { mut messages, mut is_generating, draft: mut input_text, task: mut generation_task, agent, .. } = chat;
 
     use_effect(move || {
         let pending = music_ctx.pending_chat_prompt.read().clone();
@@ -212,6 +214,13 @@ pub fn ChatContainer() -> Element {
             input_text.set(prompt_text);
             music_ctx.pending_chat_prompt.set(None);
         }
+    });
+
+    let mut shown = use_signal(|| 0usize);
+    use_effect(move || {
+        let count = messages.read().len();
+        scroll_to_end(count != *shown.peek());
+        shown.set(count);
     });
 
     // Aborts active agent generation
@@ -223,23 +232,15 @@ pub fn ChatContainer() -> Element {
         is_generating.set(false);
 
         // Transition any active streaming messages to Sent so partial output is retained
-        let mut msgs = messages.write();
-        for msg in msgs.iter_mut() {
-            if msg.status == MessageStatus::Streaming {
-                msg.status = MessageStatus::Sent;
-                for tool in msg.tool_calls.iter_mut().filter(|t| t.output.is_none()) {
-                    tool.output = Some("Detenida; puede haberse ejecutado en parte.".to_string());
-                    tool.is_error = true;
-                }
-                if msg.content.is_empty() {
-                    msg.content = "*(Generation stopped by user)*".to_string();
-                } else {
-                    msg.content.push_str(" *(stopped)*");
-                }
+        for msg in messages.write().iter_mut().filter(|m| m.status == MessageStatus::Streaming) {
+            msg.status = MessageStatus::Sent;
+            for tool in msg.tool_calls.iter_mut().filter(|t| t.output.is_none()) {
+                tool.output = Some("Detenida; puede haberse ejecutado en parte.".to_string());
+                tool.is_error = true;
             }
+            msg.content.push_str(if msg.content.is_empty() { "(Respuesta detenida)" } else { " (detenida)" });
         }
-        drop(msgs);
-        trigger_auto_scroll();
+        chats.save(chat);
     };
 
     // Submits the current input prompt and triggers the streaming agent loop
@@ -254,7 +255,6 @@ pub fn ChatContainer() -> Element {
 
         // Append user message
         messages.write().push(Message::user(&trimmed));
-        trigger_auto_scroll();
 
         // Comandos locales instantáneos de control musical (/play, /pause, /next, /prev, /music)
         let cmd_lower = trimmed.to_lowercase();
@@ -265,7 +265,7 @@ pub fn ChatContainer() -> Element {
                 "♫ Comando multimedia enviado: **Reproducir / Pausar**.",
                 MessageStatus::Sent,
             ));
-            trigger_auto_scroll();
+            chats.save(chat);
             return;
         } else if cmd_lower == "/next" || cmd_lower == "/siguiente" {
             trigger_music_action("next", music_ctx.state);
@@ -274,7 +274,7 @@ pub fn ChatContainer() -> Element {
                 "⏭ Comando multimedia enviado: **Siguiente pista**.",
                 MessageStatus::Sent,
             ));
-            trigger_auto_scroll();
+            chats.save(chat);
             return;
         } else if cmd_lower == "/prev" || cmd_lower == "/previous" || cmd_lower == "/anterior" {
             trigger_music_action("previous", music_ctx.state);
@@ -283,7 +283,7 @@ pub fn ChatContainer() -> Element {
                 "⏮ Comando multimedia enviado: **Pista anterior**.",
                 MessageStatus::Sent,
             ));
-            trigger_auto_scroll();
+            chats.save(chat);
             return;
         } else if cmd_lower == "/music" || cmd_lower == "/musica" {
             let snap = music_ctx.state.read().clone();
@@ -303,7 +303,7 @@ pub fn ChatContainer() -> Element {
                 "🎵 No se detectan aplicaciones de música activas en este momento.".to_string()
             };
             messages.write().push(Message::new(Role::Assistant, reply, MessageStatus::Sent));
-            trigger_auto_scroll();
+            chats.save(chat);
             return;
         }
 
@@ -341,24 +341,23 @@ pub fn ChatContainer() -> Element {
         };
         messages.write().push(placeholder);
         is_generating.set(true);
-        trigger_auto_scroll();
+        // La pregunta queda guardada aunque se cierre la app antes de tener respuesta.
+        chats.save(chat);
 
-        let music_context_line = music_ctx.state.read().to_agent_context_line();
-        let prompt_clone = match music_context_line {
-            Some(ctx_line) => format!("{ctx_line}\n\n{trimmed}"),
-            None => trimmed.clone(),
-        };
+        let link = chat.link.peek().clone();
+        let context = [link.context_line(), music_ctx.state.read().to_agent_context_line()];
+        let prompt_clone = context.into_iter().flatten().chain([trimmed.clone()]).collect::<Vec<_>>().join("\n\n");
         let target_id = assistant_id.clone();
         // Con un modelo propio se habla directo con su proveedor, sin pasar por el backend de Kyō.
         // Solo recibe lo que se ve en el chat: ni la música que suena ni otro contexto añadido.
         let direct = crate::ai_providers::chat_choice()
             .map(|choice| (choice, crate::ai_providers::direct_history(&messages.peek())));
 
-        // Spawn non-blocking background streaming task
-        let task = spawn(async move {
+        // En la raíz: la respuesta sigue llegando aunque se cambie de vista o de conversación.
+        let task = spawn_forever(async move {
             let res = match direct {
                 Some((choice, history)) => {
-                    agent.reply(choice, history, target_id.clone(), messages).await
+                    agent.reply(choice, link, history, target_id.clone(), messages).await
                 }
                 None => stream_kyo_ask(prompt_clone, history, target_id.clone(), messages, is_generating).await,
             };
@@ -374,7 +373,7 @@ pub fn ChatContainer() -> Element {
             // Garantizar estado inactivo al finalizar
             is_generating.set(false);
             generation_task.set(None);
-            trigger_auto_scroll();
+            chats.save(chat);
         });
 
         generation_task.set(Some(task));
@@ -433,7 +432,9 @@ pub fn ChatContainer() -> Element {
                             path { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }
                         }
                     }
-                    h1 { class: "dk-topbar-title", "Chat con Kyō" }
+                    h1 { class: "dk-topbar-title ch-title",
+                        if chat.title.read().is_empty() { "Nueva conversación" } else { "{chat.title}" }
+                    }
                     if *is_generating.read() {
                         span {
                             class: "dk-status-pill dk-status-info",
@@ -445,43 +446,22 @@ pub fn ChatContainer() -> Element {
 
                 div {
                     class: "ch-header-actions",
+                    crate::chats::LinkPicker { chat }
                     crate::ai_providers::ModelPicker {
                         slot: crate::ai_providers::ModelSlot::Chat,
                         disabled: *is_generating.read(),
                     }
-                    if let Some(mut av) = active_view {
-                        div {
-                            class: "sb-connected",
-                            button {
-                                class: "sb-connected-item ch-nav-btn",
-                                title: "Ir al Panel de control",
-                                onclick: move |_| av.set(crate::models::ActiveView::Dashboard),
-                                "Panel de control"
-                            }
-                            button {
-                                class: "sb-connected-item ch-nav-btn",
-                                title: "Explorar Bóveda activa",
-                                onclick: move |_| av.set(crate::models::ActiveView::Vault),
-                                "Bóveda"
-                            }
-                        }
-                    }
-                    if !messages.read().is_empty() {
-                        button {
-                            class: "chat-header-btn ch-nav-btn",
-                            onclick: move |_| {
-                                messages.write().clear();
-                            },
-                            "Limpiar chat"
-                        }
-                    }
                 }
+            }
+
+            if let Some(problem) = chats.problem.read().as_ref() {
+                p { class: "ch-column dk-field-error", role: "alert", "{problem}" }
             }
 
             // Middle Viewport: Scrollable Message List
             MessageList {
                 messages,
-                is_generating,
+                link: chat.link,
                 on_retry,
             }
 
@@ -507,11 +487,36 @@ pub fn ChatContainer() -> Element {
 // 3. MESSAGE VIEWPORT & LIST (MessageList)
 // ============================================================================
 
+/// Qué puede hacer la conversación según de qué trate y con qué modelo.
+fn intro(link: &ChatLink) -> String {
+    let name = link.name();
+    match (crate::ai_providers::chat_choice(), link) {
+        (Some(m), ChatLink::General) => format!(
+            "Hablas con {m}, con tu API key. Puede buscar en internet y, con tu permiso, usar tu equipo. Para que \
+             trabaje sobre un proyecto, un espacio o una bóveda, elígelo arriba."
+        ),
+        (Some(m), ChatLink::Project { root, .. }) => format!(
+            "Chat sobre el proyecto {name}. {m} puede leer {root} y te pide permiso para cambiar algo o ejecutar comandos."
+        ),
+        (Some(m), _) => format!(
+            "Chat sobre {name}. {m} lo consulta con las herramientas de tu cuenta de Kyō; lo que lea se envía a ese proveedor."
+        ),
+        (None, ChatLink::General) => {
+            "Pregunta sobre tus espacios y bóvedas, pide código o dicta tu mensaje con el micrófono.".into()
+        }
+        (None, ChatLink::Project { .. }) => format!(
+            "Chat sobre el proyecto {name}. La IA de Kyō no puede leer carpetas de tu equipo: para trabajar con sus \
+             archivos, elige arriba un modelo propio."
+        ),
+        (None, _) => format!("Chat sobre {name}. La IA de Kyō lo tendrá en cuenta al buscar en tu cuenta."),
+    }
+}
+
 /// Scrollable message viewport maintaining bottom anchor and auto-scrolling synchronization.
 #[component]
 pub fn MessageList(
     messages: Signal<Vec<Message>>,
-    is_generating: Signal<bool>,
+    link: Signal<ChatLink>,
     on_retry: EventHandler<String>,
 ) -> Element {
     let msgs = messages.read();
@@ -525,11 +530,7 @@ pub fn MessageList(
                 div {
                     class: "ch-empty",
                     h2 { "¿En qué trabajamos hoy?" }
-                    if let Some(choice) = crate::ai_providers::chat_choice() {
-                        p { "Hablas directamente con {choice}, con tu API key. Puede buscar en internet y, con tu permiso, usar tu equipo. No ve tus espacios ni bóvedas; para eso, elige «IA de Kyō»." }
-                    } else {
-                        p { "Pregunta sobre tus espacios y bóvedas, pide código o dicta tu mensaje con el micrófono." }
-                    }
+                    p { "{intro(&link.read())}" }
                 }
             } else {
                 div {
@@ -1239,7 +1240,6 @@ pub async fn stream_kyo_ask(
                                 msg.content.push_str(&delta.text);
                             }
                             drop(msgs);
-                            trigger_auto_scroll();
                         }
                     }
 
@@ -1272,7 +1272,6 @@ pub async fn stream_kyo_ask(
                                 }
                             }
                             drop(msgs);
-                            trigger_auto_scroll();
                         }
                     }
 
@@ -1292,7 +1291,6 @@ pub async fn stream_kyo_ask(
                                 });
                             }
                             drop(msgs);
-                            trigger_auto_scroll();
                         }
                     }
 
@@ -1312,7 +1310,6 @@ pub async fn stream_kyo_ask(
                         }
                         drop(msgs);
                         is_generating.set(false);
-                        trigger_auto_scroll();
                         break;
                     }
 

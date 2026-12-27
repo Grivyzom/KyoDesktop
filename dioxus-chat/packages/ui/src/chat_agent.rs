@@ -1,10 +1,14 @@
-//! Chat con un modelo propio (API key): el mismo agente que la vista «Agente», sobre la carpeta personal.
+//! Chat con un modelo propio (API key): el mismo agente que la vista «Agente», sobre la carpeta personal o la
+//! del proyecto al que esté vinculada la conversación.
 
-use crate::agent_view::{pretty, ApprovalCard, PendingApproval, PendingCredentials, UiApprover, UiMessage, UiPrompter};
+use crate::agent_view::{add_kyo_tools, pretty, ApprovalCard, PendingApproval, PendingCredentials, UiApprover, UiMessage, UiPrompter};
 use crate::ai_providers::{account, describe_provider, ModelChoice};
-use crate::chat::{trigger_auto_scroll, Message, MessageStatus, ToolCall};
+use crate::chat::{Message, MessageStatus, ToolCall};
+use crate::chats::ChatLink;
 use crate::credential_card::CredentialCard;
+use dioxus::core::ScopeId;
 use dioxus::prelude::*;
+use kyo_harness::agent::{chat_prompt, ChatScope};
 use kyo_harness::tools::{sources_in, web_search, web_tools, WEB_SEARCH};
 use kyo_harness::{
     Agent, AgentError, AgentEvent, AgentOptions, CancellationToken, Decision, Message as ModelMessage, ProviderAccount,
@@ -20,6 +24,7 @@ struct Live {
     inbox: mpsc::UnboundedReceiver<UiMessage>,
     account: ProviderAccount,
     model: String,
+    link: ChatLink,
     tools: bool,
     /// Mensajes visibles que el agente ya conoce. Si el chat no coincide (se limpió, se reintentó…),
     /// se empieza otro a partir de lo que se ve.
@@ -33,15 +38,21 @@ pub struct ChatAgent {
     credentials: Signal<Option<PendingCredentials>>,
 }
 
-pub fn use_chat_agent() -> ChatAgent {
-    ChatAgent {
-        live: use_signal(|| None),
-        pending: use_signal(|| None),
-        credentials: use_signal(|| None),
-    }
-}
-
 impl ChatAgent {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Self {
+            live: Signal::new_in_scope(None, ScopeId::ROOT),
+            pending: Signal::new_in_scope(None, ScopeId::ROOT),
+            credentials: Signal::new_in_scope(None, ScopeId::ROOT),
+        }
+    }
+
+    /// Espera un permiso o un inicio de sesión del usuario.
+    pub fn needs_user(&self) -> bool {
+        self.pending.read().is_some() || self.credentials.read().is_some()
+    }
+
     /// Retira lo que se estuviera preguntando; soltar la respuesta equivale a rechazar.
     pub fn dismiss(mut self) {
         self.pending.set(None);
@@ -53,6 +64,7 @@ impl ChatAgent {
     pub async fn reply(
         mut self,
         choice: ModelChoice,
+        link: ChatLink,
         mut history: Vec<ModelMessage>,
         target_id: String,
         messages: Signal<Vec<Message>>,
@@ -62,8 +74,8 @@ impl ChatAgent {
         let prompt = history.pop().ok_or("No hay ningún mensaje que responder")?.text();
         let existing = self.live.write().take();
         let mut live = match existing {
-            Some(l) if l.account == account && l.model == choice.model && l.known + 1 == visible => l,
-            _ => connect(&account, &choice.model, &history, true)?,
+            Some(l) if l.account == account && l.model == choice.model && l.link == link && l.known + 1 == visible => l,
+            _ => connect(&account, &choice.model, &link, &history, true).await?,
         };
         let mut target = Target { id: target_id, messages, new_paragraph: false };
         let result = loop {
@@ -72,7 +84,7 @@ impl ChatAgent {
             match &result {
                 // Muchos modelos de servidores compatibles (p. ej. Ollama) no admiten herramientas.
                 Err(e) if live.tools && account.kind == ProviderKind::Compatible && rejects_tools(e) => {
-                    live = connect(&account, &choice.model, &history, false)?;
+                    live = connect(&account, &choice.model, &link, &history, false).await?;
                 }
                 _ => break result,
             }
@@ -99,7 +111,7 @@ impl ChatAgent {
         prompt: &str,
         target: &mut Target,
     ) -> Result<(Live, Result<StopCause, AgentError>), String> {
-        let Live { mut agent, events, mut inbox, account, model, tools, known } = live;
+        let Live { mut agent, events, mut inbox, account, model, link, tools, known } = live;
         let cancel = CancellationToken::new();
         let _stop_on_drop = cancel.clone().drop_guard();
         let (sink, prompt) = (events.clone(), prompt.to_string());
@@ -123,7 +135,7 @@ impl ChatAgent {
         }
         self.dismiss();
         let (agent, result) = done.map_err(|e| format!("El agente falló: {e}"))?;
-        Ok((Live { agent, events, inbox, account, model, tools, known }, result))
+        Ok((Live { agent, events, inbox, account, model, link, tools, known }, result))
     }
 
     fn receive(mut self, message: UiMessage, target: &mut Target) {
@@ -148,7 +160,6 @@ impl Target {
         if let Some(m) = self.messages.write().iter_mut().find(|m| m.id == self.id) {
             change(m);
         }
-        trigger_auto_scroll();
     }
 
     fn append(&mut self, text: &str) {
@@ -212,16 +223,31 @@ const NO_TOOLS: &str = "Eres Kyō, el asistente de Kyo Desktop. Responde en el i
     admite herramientas, así que no tienes internet ni acceso al equipo: si hacen falta, dilo y sugiere elegir otro modelo \
     en Configuración → Modelos de IA.";
 
-fn connect(account: &ProviderAccount, model: &str, history: &[ModelMessage], tools: bool) -> Result<Live, String> {
+async fn connect(
+    account: &ProviderAccount,
+    model: &str,
+    link: &ChatLink,
+    history: &[ModelMessage],
+    tools: bool,
+) -> Result<Live, String> {
     let provider = account.connect(model).map_err(|e| describe_provider(&e))?;
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .map(PathBuf::from)
-        .ok_or("No se encontró tu carpeta personal")?;
-    let workspace = Workspace::open(home)?;
+    let folder = match link {
+        ChatLink::Project { root, .. } => PathBuf::from(root),
+        _ => std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .map(PathBuf::from)
+            .ok_or("No se encontró tu carpeta personal")?,
+    };
+    let workspace = Workspace::open(folder)?;
     let (events, inbox) = mpsc::unbounded_channel();
     let mut registry = ToolRegistry::default();
     if tools {
-        registry = ToolRegistry::local().ask_before_reading();
+        registry = ToolRegistry::local();
+        if !link.is_local() {
+            registry = registry.ask_before_reading();
+        }
+        if matches!(link, ChatLink::Space { .. } | ChatLink::Vault { .. }) {
+            add_kyo_tools(&mut registry).await?;
+        }
         for tool in web_tools(Arc::new(UiPrompter(events.clone()))) {
             registry.add(tool);
         }
@@ -229,8 +255,17 @@ fn connect(account: &ProviderAccount, model: &str, history: &[ModelMessage], too
             registry.add(tool);
         }
     }
-    let system =
-        if tools { kyo_harness::agent::chat_prompt(&workspace, &registry) } else { NO_TOOLS.to_string() };
+    let about = match link {
+        ChatLink::Space { id, name } => format!("el espacio «{name}» (id {id})"),
+        ChatLink::Vault { id, name } => format!("la bóveda «{name}» (id {id})"),
+        _ => String::new(),
+    };
+    let scope = match link {
+        ChatLink::General => ChatScope::General,
+        ChatLink::Project { name, .. } => ChatScope::Project(name),
+        _ => ChatScope::Kyo(&about),
+    };
+    let system = if tools { chat_prompt(&workspace, &registry, scope) } else { NO_TOOLS.to_string() };
     let mut session = Session::in_memory(system);
     for message in history {
         session.push(message.clone())?;
@@ -238,7 +273,7 @@ fn connect(account: &ProviderAccount, model: &str, history: &[ModelMessage], too
     let approver = Arc::new(UiApprover(events.clone()));
     let agent =
         Agent::new(provider, registry, approver, ToolContext::new(workspace), session, AgentOptions::default());
-    Ok(Live { agent, events, inbox, account: account.clone(), model: model.into(), tools, known: 0 })
+    Ok(Live { agent, events, inbox, account: account.clone(), model: model.into(), link: link.clone(), tools, known: 0 })
 }
 
 /// Permisos y formularios de acceso que el agente del chat tiene pendientes.

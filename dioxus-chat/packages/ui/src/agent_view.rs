@@ -151,6 +151,19 @@ impl AgentState {
         self.folder.set(Some(folder));
     }
 
+    /// Abre una sesión guardada desde fuera de la vista. Mientras el agente trabaja no cambia de sesión.
+    pub fn open_saved(self, session: &SessionSummary) {
+        if self.is_open(session) || *self.running.peek() {
+            return;
+        }
+        self.open_folder(PathBuf::from(&session.workspace));
+        self.open_session(session.path.clone());
+    }
+
+    pub fn is_open(&self, session: &SessionSummary) -> bool {
+        self.resume.read().as_ref() == Some(&session.path)
+    }
+
     fn open_session(mut self, path: PathBuf) {
         match Session::load(&path) {
             Ok(session) => {
@@ -334,14 +347,7 @@ async fn connect(folder: PathBuf, resume: Option<PathBuf>, use_kyo: bool, choice
     let provider = account(choice.kind)?.connect(&choice.model).map_err(|e| describe_provider(&e))?;
     let mut tools = ToolRegistry::local();
     if use_kyo {
-        let (server, _) = crate::oauth::ensure_fresh_account_token(false).await?;
-        let url = format!("{}/api/v1/mcp", server.trim_end_matches('/'));
-        let client = McpClient::connect(url, Arc::new(AccountToken))
-            .await
-            .map_err(|e| format!("No se pudieron cargar las herramientas de Kyō: {e}"))?;
-        for tool in client.tools("kyo_").await? {
-            tools.add(tool);
-        }
+        add_kyo_tools(&mut tools).await?;
     }
     let (events, inbox) = mpsc::unbounded_channel();
     for tool in web_tools(Arc::new(UiPrompter(events.clone()))) {
@@ -361,6 +367,19 @@ async fn connect(folder: PathBuf, resume: Option<PathBuf>, use_kyo: bool, choice
     Ok(Live { agent, events, inbox })
 }
 
+/// Herramientas de la cuenta de Kyō (espacios, bóvedas, tareas).
+pub(crate) async fn add_kyo_tools(tools: &mut ToolRegistry) -> Result<(), String> {
+    let (server, _) = crate::oauth::ensure_fresh_account_token(false).await?;
+    let url = format!("{}/api/v1/mcp", server.trim_end_matches('/'));
+    let client = McpClient::connect(url, Arc::new(AccountToken))
+        .await
+        .map_err(|e| format!("No se pudieron cargar las herramientas de Kyō: {e}"))?;
+    for tool in client.tools("kyo_").await? {
+        tools.add(tool);
+    }
+    Ok(())
+}
+
 const LAST_FOLDER: &str = "last_folder.txt";
 
 fn last_folder() -> Option<PathBuf> {
@@ -378,6 +397,16 @@ fn data_dir() -> Result<PathBuf, String> {
 
 fn sessions_dir() -> Result<PathBuf, String> {
     data_dir().map(|d| d.join("sessions"))
+}
+
+/// Todas las sesiones del agente, con la fecha de su última actividad (segundos Unix).
+pub fn saved_sessions() -> Vec<(SessionSummary, u64)> {
+    let Ok(dir) = sessions_dir() else { return Vec::new() };
+    let touched = |s: &SessionSummary| {
+        let modified = std::fs::metadata(&s.path).and_then(|m| m.modified()).ok()?;
+        modified.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())
+    };
+    Session::list(&dir).into_iter().map(|s| { let t = touched(&s).unwrap_or(s.created_at); (s, t) }).collect()
 }
 
 fn sessions_for(folder: &std::path::Path) -> Vec<SessionSummary> {

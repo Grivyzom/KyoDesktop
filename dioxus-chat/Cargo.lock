@@ -6557,6 +6557,7 @@ dependencies = [
  "api",
  "async-trait",
  "base64 0.22.1",
+ "chrono",
  "dioxus",
  "eventsource-stream",
  "futures-util",

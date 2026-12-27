@@ -382,7 +382,8 @@ pub async fn probe_kyo_backend(
         );
         return Ok((latency_ms, account));
     }
-    let spaces_url = format!("{api_base}/spaces");
+    // Sin tamaño, el servidor solo devuelve la primera tanda.
+    let spaces_url = format!("{api_base}/spaces?page=1&page_size=100");
     let vaults_url = format!("{api_base}/vaults");
     let me_url = format!("{api_base}/auth/me");
     let auth_header = format!("Bearer {trimmed_token}");
@@ -594,6 +595,7 @@ pub async fn probe_kyo_backend(
 pub fn Dashboard() -> Element {
     let sidecar_state = try_use_context::<Signal<SidecarState>>();
     let mut active_view = use_context::<Signal<ActiveView>>();
+    let chats = crate::chats::use_chats();
     let cloud = use_kyo_cloud();
     let mut connection_status = cloud.status;
     let mut active_context = cloud.active_context;
@@ -1053,7 +1055,9 @@ pub fn Dashboard() -> Element {
                                                             button {
                                                                 class: "dk-btn dk-btn-secondary",
                                                                 onclick: move |_| {
-                                                                    active_context.set(target.clone());
+                                                                    if let Some(vault) = &target {
+                                                                        chats.start(vault.into());
+                                                                    }
                                                                     active_view.set(ActiveView::Chat);
                                                                 },
                                                                 Icon { d: ICON_CHAT }
@@ -1143,7 +1147,7 @@ pub fn Dashboard() -> Element {
                                                                         class: "dk-res-chip",
                                                                         title: "Iniciar chat con este espacio",
                                                                         onclick: move |_| {
-                                                                            active_context.set(Some(pick.clone()));
+                                                                            chats.start((&pick).into());
                                                                             active_view.set(ActiveView::Chat);
                                                                         },
                                                                         "{s.name}"

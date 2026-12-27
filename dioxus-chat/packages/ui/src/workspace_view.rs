@@ -346,8 +346,8 @@ async fn run_space_socket(
 pub fn SpaceView() -> Element {
     let cloud = use_kyo_cloud();
     let mut active_view = use_context::<Signal<ActiveView>>();
+    let chats = crate::chats::use_chats();
     let mut open_page = cloud.open_page;
-    let mut active_context = cloud.active_context;
 
     let mut detail = use_signal(|| Option::<SpaceDetail>::None);
     let mut error = use_signal(|| Option::<String>::None);
@@ -590,7 +590,7 @@ pub fn SpaceView() -> Element {
                     button {
                         class: "dk-btn dk-btn-primary dk-btn-xs",
                         onclick: move |_| {
-                            active_context.set(Some(context_res.clone()));
+                            chats.start((&context_res).into());
                             active_view.set(ActiveView::Chat);
                         },
                         Icon { d: ICON_CHAT, class: "dk-ic-sm" }
@@ -1010,7 +1010,7 @@ fn EditBlockRow(block: EditBlock, saving: bool, editing: Signal<Option<EditSessi
 pub fn VaultView() -> Element {
     let cloud = use_kyo_cloud();
     let mut active_view = use_context::<Signal<ActiveView>>();
-    let mut active_context = cloud.active_context;
+    let chats = crate::chats::use_chats();
 
     let mut detail = use_signal(|| Option::<VaultDetail>::None);
     let mut error = use_signal(|| Option::<String>::None);
@@ -1134,7 +1134,7 @@ pub fn VaultView() -> Element {
                     button {
                         class: "dk-btn dk-btn-primary dk-btn-xs",
                         onclick: move |_| {
-                            active_context.set(Some(context_res.clone()));
+                            chats.start((&context_res).into());
                             active_view.set(ActiveView::Chat);
                         },
                         Icon { d: ICON_CHAT, class: "dk-ic-sm" }

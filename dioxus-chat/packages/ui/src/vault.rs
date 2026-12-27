@@ -2021,6 +2021,7 @@ fn trigger_inspect_action(
 #[component]
 pub fn VaultView() -> Element {
     let mut active_view = use_context::<Signal<ActiveView>>();
+    let chats = crate::chats::use_chats();
     let cloud = use_kyo_cloud();
     let mut active_context = cloud.active_context;
     let account = cloud.account();
@@ -3528,7 +3529,7 @@ pub fn VaultView() -> Element {
                                 title: "Iniciar chat con esta bóveda como contexto",
                                 onclick: move |_| {
                                     if let Some(pick) = current_pick.clone() {
-                                        active_context.set(Some(pick));
+                                        chats.start((&pick).into());
                                     }
                                     active_view.set(ActiveView::Chat);
                                 },
@@ -4584,7 +4585,7 @@ pub fn VaultView() -> Element {
                                             title: "Preguntar sobre este archivo en el chat",
                                             onclick: move |_| {
                                                 if let Some(pick) = current_vault_res.clone() {
-                                                    active_context.set(Some(pick));
+                                                    chats.start((&pick).into());
                                                 }
                                                 inspected_file.set(None);
                                                 active_view.set(ActiveView::Chat);

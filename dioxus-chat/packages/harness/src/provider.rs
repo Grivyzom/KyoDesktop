@@ -62,7 +62,7 @@ pub enum ProviderError {
 }
 
 /// Página en la que se apoya una búsqueda.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Source {
     pub url: String,
     pub title: String,

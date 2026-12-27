@@ -1,117 +1,126 @@
-//! Extensible & Collapsible Sidebar Component for AI Agent Chat Launcher
+//! Barra lateral: conversaciones primero, y el resto de vistas a un clic.
 //!
-//! Features:
-//! - 3-tier vertical hierarchy (Top actions, Scrollable Workspaces & Chats, Bottom fixed dock)
-//! - Dynamic drag resize handle (+30px max expansion, 200px min threshold, collapse to 0px)
-//! - Floating expand trigger when collapsed
-//! - Search filter for recent conversations
-//! - Nested workspace accordion with chat sublists
-//! - Full offline Lucide-style SVG icons and dark-mode styling
+//! - «Chats»: todas las conversaciones por fecha, con el proyecto o espacio del que tratan.
+//! - «Proyectos»: las mismas, agrupadas por proyecto local y por espacio o bóveda de Kyō Web.
+//! - Ancho ajustable arrastrando el borde; por debajo del mínimo se pliega.
 
-use dioxus::prelude::*;
-use crate::models::{ActiveView, Workspace, ChatSummary, AppTheme, IsSettingsOpen};
+use crate::agent_view::{saved_sessions, AgentState};
+use crate::chats::{cloud_links, local_projects, period, use_chats, ChatLink, ChatMeta};
 use crate::dashboard::{
-    use_kyo_cloud, CloudResource, CloudResourceKind, Icon, ICON_CHAT, ICON_CLOUD, ICON_FOLDER,
+    use_kyo_cloud, Icon, ICON_ARROW_RIGHT, ICON_CHAT, ICON_CHEVRON, ICON_CLOUD, ICON_FOLDER, ICON_GRID, ICON_SERVER,
     ICON_VAULT,
 };
+use crate::models::{ActiveView, AppTheme, IsSettingsOpen};
+use crate::sidecar::SidecarConnectionStatus;
+use dioxus::prelude::*;
+use kyo_harness::SessionSummary;
 
-/// Máximo de espacios de la nube listados directamente en la barra lateral.
-const SIDEBAR_CLOUD_PREVIEW: usize = 5;
+const ICON_AGENT: &str = "M7 8h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3zM12 8V4M9 13v2M15 13v2";
+const ICON_PROMPT: &str = "M4 17l6-6-6-6M12 19h8";
+const ICON_TERMINAL: &str = "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 9l3 3-3 3M13 15h4";
+const ICON_PLUS: &str = "M12 5v14M5 12h14";
+const ICON_MORE: &str = "M5 12h.01M12 12h.01M19 12h.01";
+
+/// Proyectos sin conversaciones que se enseñan antes de «Ver más».
+const PREVIEW: usize = 6;
 
 const CHAT_CSS: &str = include_str!("../assets/styling/chat.css");
 
-// ============================================================================
-// 1. DATA MODELS
-// ============================================================================
-
-/// Profile for an AI Agent available in the launcher.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AgentProfile {
-    pub id: String,
-    pub name: String,
-    pub model: String,
-    pub description: String,
-    pub avatar_gradient: String,
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Chats,
+    Projects,
 }
 
-/// Alcance del listado de espacios (segmented control "Todo / Local / Nube").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SidebarScope {
-    All,
-    Local,
-    Cloud,
+/// Conversación del chat o sesión del agente.
+#[derive(Clone, PartialEq)]
+struct Entry {
+    title: String,
+    link: ChatLink,
+    updated_at: u64,
+    source: Source,
 }
 
-// ============================================================================
-// 2. MAIN SIDEBAR COMPONENT
-// ============================================================================
-
-/// Props for the extensible sidebar.
-#[derive(Props, Clone, PartialEq)]
-pub struct SidebarProps {
-    /// Callback triggered when the user requests a new conversation
-    #[props(default)]
-    pub on_new_chat: Option<EventHandler<()>>,
-    /// Callback triggered when the user selects a chat
-    #[props(default)]
-    pub on_select_chat: Option<EventHandler<String>>,
+#[derive(Clone, PartialEq)]
+enum Source {
+    Chat(u64),
+    Agent(SessionSummary),
 }
 
-/// Production-ready AI Agent Sidebar with drag resize and collapsible hierarchy.
+impl Entry {
+    fn chat(m: ChatMeta) -> Self {
+        Self { title: m.title, link: m.link, updated_at: m.updated_at, source: Source::Chat(m.id) }
+    }
+
+    fn agent((s, updated_at): (SessionSummary, u64)) -> Self {
+        let title = if s.title.is_empty() { "Sesión del agente".into() } else { s.title.clone() };
+        Self { title, link: ChatLink::folder(&s.workspace), updated_at, source: Source::Agent(s) }
+    }
+
+    fn key(&self) -> String {
+        match &self.source {
+            Source::Chat(id) => format!("chat-{id}"),
+            Source::Agent(s) => format!("agent-{}", s.path.display()),
+        }
+    }
+
+    /// `query` ya en minúsculas.
+    fn matches(&self, query: &str) -> bool {
+        self.title.to_lowercase().contains(query) || self.link.name().to_lowercase().contains(query)
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct Group {
+    link: ChatLink,
+    entries: Vec<Entry>,
+}
+
+/// Reparte las conversaciones entre los proyectos conocidos. Los que solo se conocen por sus
+/// conversaciones también aparecen; las generales no tienen grupo. Con conversaciones, primero.
+fn group(known: Vec<ChatLink>, entries: &[Entry]) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    let all = known.into_iter().chain(entries.iter().map(|e| e.link.clone()));
+    for link in all.filter(|l| *l != ChatLink::General) {
+        if !groups.iter().any(|g| g.link.key() == link.key()) {
+            groups.push(Group { link, entries: Vec::new() });
+        }
+    }
+    for entry in entries {
+        if let Some(g) = groups.iter_mut().find(|g| g.link.key() == entry.link.key()) {
+            g.entries.push(entry.clone());
+        }
+    }
+    groups.sort_by_key(|g| std::cmp::Reverse(g.entries.first().map_or(0, |e| e.updated_at)));
+    groups
+}
+
+/// Cambia de vista, cerrando Configuración si estaba abierta.
+fn go(view: ActiveView) {
+    if let Some(mut settings) = try_consume_context::<IsSettingsOpen>() {
+        settings.0.set(false);
+    }
+    if let Some(mut active) = try_consume_context::<Signal<ActiveView>>() {
+        active.set(view);
+    }
+}
+
+fn current_view() -> Option<ActiveView> {
+    try_consume_context::<Signal<ActiveView>>().map(|v| *v.read())
+}
+
+/// Barra lateral de la aplicación.
 #[component]
-pub fn Sidebar(props: SidebarProps) -> Element {
+pub fn Sidebar() -> Element {
     // Width state: Base 260px, Min 200px, Max 290px (+30px max)
     let mut width = use_signal(|| 260.0f64);
     let mut is_collapsed = use_signal(|| false);
     let mut is_resizing = use_signal(|| false);
+    let search_query = use_signal(String::new);
 
-    // Filter & Search
-    let mut search_query = use_signal(String::new);
-    let mut scope_filter = use_signal(|| SidebarScope::All);
-
-    // Active Agent State
-    let agents = use_signal(|| vec![
-        AgentProfile {
-            id: "agent-antigravity".to_string(),
-            name: "Antigravity Agent".to_string(),
-            model: "Rust 2024 Engine".to_string(),
-            description: "Default full-stack pairing assistant".to_string(),
-            avatar_gradient: "from-indigo-600 to-violet-500".to_string(),
-        },
-        AgentProfile {
-            id: "agent-architect".to_string(),
-            name: "Systems Architect".to_string(),
-            model: "Deep Reasoning 3.8".to_string(),
-            description: "High-level architecture & DB design".to_string(),
-            avatar_gradient: "from-emerald-600 to-teal-500".to_string(),
-        },
-        AgentProfile {
-            id: "agent-researcher".to_string(),
-            name: "Codebase Explorer".to_string(),
-            model: "Semantic Search".to_string(),
-            description: "Fast multi-file scanning & indexing".to_string(),
-            avatar_gradient: "from-amber-500 to-orange-600".to_string(),
-        },
-    ]);
-    let mut selected_agent_idx = use_signal(|| 0usize);
-    let mut is_agent_menu_open = use_signal(|| false);
-
-    // Workspaces and Views from Shared Context (no hardcoded chats or workspaces)
-    let mut workspaces = try_use_context::<Signal<Vec<Workspace>>>().unwrap_or_else(|| use_signal(Vec::new));
-    let active_view = try_use_context::<Signal<ActiveView>>();
+    let chats = use_chats();
     let is_settings_open = try_use_context::<IsSettingsOpen>();
     let sidecar_state = try_use_context::<Signal<crate::sidecar::SidecarState>>();
-    let terminal_ctx = try_use_context::<crate::vm_state::TerminalContext>();
-
-    // Conexión con Kyō Web: espacios/bóvedas sincronizados y contexto activo para nuevos chats
-    let kyo_cloud = use_kyo_cloud();
-    let mut cloud_context = kyo_cloud.active_context;
-    let cloud_account = kyo_cloud.account();
-    let local_ws_count = workspaces.read().len();
-    let cloud_spaces_total = cloud_account
-        .as_ref()
-        .map(|a| a.spaces_count.unwrap_or(a.spaces.len()))
-        .unwrap_or(0);
 
     // Theme state (Dark/Light) — shared via context from App
     let mut app_theme = use_context::<AppTheme>();
@@ -215,19 +224,16 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                                 style: "color: var(--kyo-fg-primary);",
                                 "Kyo Workspace"
                             }
-                            {
-                                let dot_style = if let Some(sc) = sidecar_state {
-                                    let (dot, _, _) = sc.read().status.color_classes();
-                                    dot
-                                } else {
-                                    "bg-emerald-400"
-                                };
-                                rsx! {
-                                    div {
-                                        class: "flex items-center gap-1.5 text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20",
-                                        div { class: "w-1.5 h-1.5 rounded-full {dot_style} animate-pulse" }
-                                        span { "Local Ready" }
-                                    }
+                            // Solo se menciona el servicio local cuando algo va mal
+                            if let Some(sc) = sidecar_state {
+                                match sc.read().status {
+                                    SidecarConnectionStatus::ConnectedLocal | SidecarConnectionStatus::Detecting => rsx! {},
+                                    SidecarConnectionStatus::FallbackCloud => rsx! {
+                                        span { class: "dk-dot dk-dot-warn", role: "img", aria_label: "Sin servicio local; se usa la nube", title: "Sin servicio local; se usa la nube" }
+                                    },
+                                    SidecarConnectionStatus::Disconnected => rsx! {
+                                        span { class: "dk-dot dk-dot-danger", role: "img", aria_label: "Servicio local desconectado", title: "Servicio local desconectado" }
+                                    },
                                 }
                             }
                         }
@@ -251,760 +257,23 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                             }
                         }
                     }
-
-                    // Primary action: "Nueva conversación" (Claude-style quiet CTA)
                     button {
                         class: "sb-new-chat group",
-                        title: "Nueva conversación",
+                        title: "Nueva conversación general. Para una sobre un proyecto, usa la pestaña Proyectos",
                         onclick: move |_| {
-                            if let Some(mut s) = is_settings_open {
-                                s.0.set(false);
-                            }
-                            if let Some(mut av) = active_view {
-                                av.set(ActiveView::Chat);
-                            }
-                            if let Some(ref handler) = props.on_new_chat {
-                                handler.call(());
-                            }
+                            chats.start(ChatLink::General);
+                            go(ActiveView::Chat);
                         },
-                        span {
-                            class: "sb-new-chat-icon",
-                            svg {
-                                class: "w-3 h-3 transition-transform group-hover:rotate-90",
-                                view_box: "0 0 24 24",
-                                fill: "none",
-                                stroke: "currentColor",
-                                stroke_width: "2.75",
-                                stroke_linecap: "round",
-                                stroke_linejoin: "round",
-                                path { d: "M12 5v14M5 12h14" }
-                            }
+                        span { class: "sb-new-chat-icon",
+                            Icon { d: ICON_PLUS, class: "w-3 h-3" }
                         }
                         span { class: "sb-new-chat-label", "Nueva conversación" }
                     }
 
-                    // VERTICAL BUTTON GROUP: primary navigation
-                    {
-                        let current_view = active_view.map(|av| av.read().clone());
-                        let is_dash = current_view == Some(ActiveView::Dashboard);
-                        let is_projects_view = current_view == Some(ActiveView::Projects);
-                        let is_vault_view = current_view == Some(ActiveView::Vault);
-                        let is_modules_view = current_view == Some(ActiveView::Modules);
-                        let (modules_installed, modules_busy) = try_use_context::<crate::dev_modules::DevModulesState>()
-                            .map(|s| (s.installed_count(), s.job.read().is_some()))
-                            .unwrap_or((0, false));
-                        let agent = try_use_context::<crate::AgentState>();
-                        let is_terminal_view = current_view == Some(ActiveView::Terminal);
-                        let linked_count = crate::kyo_cli::list_registered_roots().len();
-                        let local_v_count = crate::vault::load_local_vault_records().len();
-                        rsx! {
-                            div {
-                                class: "sb-vgroup",
-                                role: "group",
-                                aria_label: "Navegación principal",
-
-                                button {
-                                    class: if is_dash { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
-                                    aria_current: if is_dash { "page" } else { "false" },
-                                    onclick: move |_| {
-                                        if let Some(mut s) = is_settings_open {
-                                            s.0.set(false);
-                                        }
-                                        if let Some(mut av) = active_view {
-                                            av.set(ActiveView::Dashboard);
-                                        }
-                                    },
-                                    svg {
-                                        class: "sb-vgroup-icon",
-                                        view_box: "0 0 24 24",
-                                        fill: "none",
-                                        stroke: "currentColor",
-                                        stroke_width: "2",
-                                        stroke_linecap: "round",
-                                        stroke_linejoin: "round",
-                                        rect { x: "3", y: "3", width: "7", height: "7", rx: "1" }
-                                        rect { x: "14", y: "3", width: "7", height: "7", rx: "1" }
-                                        rect { x: "14", y: "14", width: "7", height: "7", rx: "1" }
-                                        rect { x: "3", y: "14", width: "7", height: "7", rx: "1" }
-                                    }
-                                    span { class: "sb-vgroup-label", "Panel de control" }
-                                }
-
-                                button {
-                                    class: if current_view == Some(ActiveView::Agent) { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
-                                    aria_current: if current_view == Some(ActiveView::Agent) { "page" } else { "false" },
-                                    title: "Agente que lee, edita y ejecuta en una carpeta de tu equipo",
-                                    onclick: move |_| {
-                                        if let Some(mut s) = is_settings_open {
-                                            s.0.set(false);
-                                        }
-                                        if let Some(mut av) = active_view {
-                                            av.set(ActiveView::Agent);
-                                        }
-                                    },
-                                    svg {
-                                        class: "sb-vgroup-icon",
-                                        view_box: "0 0 24 24",
-                                        fill: "none",
-                                        stroke: "currentColor",
-                                        stroke_width: "2",
-                                        stroke_linecap: "round",
-                                        stroke_linejoin: "round",
-                                        rect { x: "4", y: "8", width: "16", height: "12", rx: "3" }
-                                        path { d: "M12 8V4M9 13v2M15 13v2" }
-                                    }
-                                    span { class: "sb-vgroup-label", "Agente" }
-                                    if agent.is_some_and(|a| a.needs_approval()) {
-                                        span { class: "sb-count", title: "Espera tu permiso", "!" }
-                                    } else if agent.is_some_and(|a| a.is_running()) {
-                                        span { class: "md-spinner", title: "Trabajando" }
-                                    }
-                                }
-
-                                button {
-                                    class: if is_projects_view { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
-                                    aria_current: if is_projects_view { "page" } else { "false" },
-                                    title: "Vincular proyectos, gestionar tokens y herramientas MCP (kyo-cli)",
-                                    onclick: move |_| {
-                                        if let Some(mut s) = is_settings_open {
-                                            s.0.set(false);
-                                        }
-                                        if let Some(mut av) = active_view {
-                                            av.set(ActiveView::Projects);
-                                        }
-                                    },
-                                    svg {
-                                        class: "sb-vgroup-icon",
-                                        view_box: "0 0 24 24",
-                                        fill: "none",
-                                        stroke: "currentColor",
-                                        stroke_width: "2",
-                                        stroke_linecap: "round",
-                                        stroke_linejoin: "round",
-                                        polyline { points: "4 17 10 11 4 5" }
-                                        line { x1: "12", y1: "19", x2: "20", y2: "19" }
-                                    }
-                                    span { class: "sb-vgroup-label", "Proyectos & CLI" }
-                                    if linked_count > 0 {
-                                        span { class: "sb-count", "{linked_count}" }
-                                    }
-                                }
-
-                                button {
-                                    class: if is_modules_view { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
-                                    aria_current: if is_modules_view { "page" } else { "false" },
-                                    title: "Instalar Docker, Rust, Go, Node, Figma, Notion y otros módulos de desarrollo",
-                                    onclick: move |_| {
-                                        if let Some(mut s) = is_settings_open {
-                                            s.0.set(false);
-                                        }
-                                        if let Some(mut av) = active_view {
-                                            av.set(ActiveView::Modules);
-                                        }
-                                    },
-                                    Icon { d: crate::modules_view::ICON_PACKAGE, class: "sb-vgroup-icon" }
-                                    span { class: "sb-vgroup-label", "Módulos" }
-                                    if modules_busy {
-                                        span { class: "md-spinner", title: "Instalación en curso" }
-                                    } else if modules_installed > 0 {
-                                        span { class: "sb-count", "{modules_installed}" }
-                                    }
-                                }
-
-                                button {
-                                    class: if is_vault_view { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
-                                    aria_current: if is_vault_view { "page" } else { "false" },
-                                    title: "Explorar archivos y carpetas de tus bóvedas locales y en la nube",
-                                    onclick: move |_| {
-                                        if let Some(mut s) = is_settings_open {
-                                            s.0.set(false);
-                                        }
-                                        if let Some(mut av) = active_view {
-                                            av.set(ActiveView::Vault);
-                                        }
-                                    },
-                                    Icon { d: ICON_VAULT, class: "sb-vgroup-icon" }
-                                    span { class: "sb-vgroup-label", "Bóveda" }
-                                    if local_v_count > 0 {
-                                        span {
-                                            class: "sb-count sb-count-ok",
-                                            title: "Modo Bóveda Local activo ({local_v_count} local)",
-                                            "{local_v_count}"
-                                        }
-                                    }
-                                }
-
-                                button {
-                                    class: if is_terminal_view { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
-                                    aria_current: if is_terminal_view { "page" } else { "false" },
-                                    title: "Terminal integrada: CMD, PowerShell (también como administrador), WSL y SSH",
-                                    onclick: move |_| {
-                                        if let Some(mut s) = is_settings_open {
-                                            s.0.set(false);
-                                        }
-                                        if let Some(mut av) = active_view {
-                                            av.set(ActiveView::Terminal);
-                                        }
-                                    },
-                                    svg {
-                                        class: "sb-vgroup-icon",
-                                        view_box: "0 0 24 24",
-                                        fill: "none",
-                                        stroke: "currentColor",
-                                        stroke_width: "2",
-                                        stroke_linecap: "round",
-                                        stroke_linejoin: "round",
-                                        rect { x: "3", y: "4", width: "18", height: "16", rx: "2" }
-                                        polyline { points: "7 9 10 12 7 15" }
-                                        line { x1: "13", y1: "15", x2: "17", y2: "15" }
-                                    }
-                                    span { class: "sb-vgroup-label", "Terminal" }
-                                }
-
-                                button {
-                                    class: if current_view == Some(ActiveView::Server) { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
-                                    aria_current: if current_view == Some(ActiveView::Server) { "page" } else { "false" },
-                                    title: "Ubuntu Server local (máquina virtual)",
-                                    onclick: move |_| {
-                                        if let Some(mut s) = is_settings_open {
-                                            s.0.set(false);
-                                        }
-                                        if let Some(mut av) = active_view {
-                                            av.set(ActiveView::Server);
-                                        }
-                                    },
-                                    svg {
-                                        class: "sb-vgroup-icon",
-                                        view_box: "0 0 24 24",
-                                        fill: "none",
-                                        stroke: "currentColor",
-                                        stroke_width: "2",
-                                        stroke_linecap: "round",
-                                        stroke_linejoin: "round",
-                                        rect { x: "3", y: "4", width: "18", height: "7", rx: "2" }
-                                        rect { x: "3", y: "13", width: "18", height: "7", rx: "2" }
-                                        line { x1: "7", y1: "7.5", x2: "7.01", y2: "7.5" }
-                                        line { x1: "7", y1: "16.5", x2: "7.01", y2: "16.5" }
-                                    }
-                                    span { class: "sb-vgroup-label", "Servidor Ubuntu" }
-                                    if terminal_ctx.map(|tc| tc.ubuntu_status.read().is_running()).unwrap_or(false) {
-                                        span { class: "sb-count", "ON" }
-                                    }
-                                }
-
-                                button {
-                                    class: "sb-vgroup-item",
-                                    title: "Mostrar todo el historial (limpia la búsqueda)",
-                                    onclick: move |_| {
-                                        search_query.set(String::new());
-                                        scope_filter.set(SidebarScope::All);
-                                    },
-                                    svg {
-                                        class: "sb-vgroup-icon",
-                                        view_box: "0 0 24 24",
-                                        fill: "none",
-                                        stroke: "currentColor",
-                                        stroke_width: "2",
-                                        stroke_linecap: "round",
-                                        stroke_linejoin: "round",
-                                        circle { cx: "12", cy: "12", r: "10" }
-                                        polyline { points: "12 6 12 12 16 14" }
-                                    }
-                                    span { class: "sb-vgroup-label", "Historial de chats" }
-                                }
-                            }
-                        }
-                    }
-
-                    // Quick Search Bar placed contextually right after Historial de chats
-                    div {
-                        class: "sidebar-search-box",
-                        div {
-                            class: "sidebar-search-icon",
-                            svg {
-                                class: "w-3.5 h-3.5",
-                                view_box: "0 0 24 24",
-                                fill: "none",
-                                stroke: "currentColor",
-                                stroke_width: "2",
-                                stroke_linecap: "round",
-                                stroke_linejoin: "round",
-                                circle { cx: "11", cy: "11", r: "8" }
-                                line { x1: "21", y1: "21", x2: "16.65", y2: "16.65" }
-                            }
-                        }
-                        input {
-                            class: "sidebar-search-input",
-                            placeholder: "Buscar conversaciones...",
-                            value: "{search_query}",
-                            oninput: move |evt| {
-                                search_query.set(evt.value());
-                            },
-                        }
-                    }
-
-                    // Selector/Menu: "Agent"
-                    div {
-                        class: "relative",
-                        button {
-                            class: "sidebar-agent-button",
-                            onclick: move |_| {
-                                let curr = *is_agent_menu_open.read();
-                                is_agent_menu_open.set(!curr);
-                            },
-                            div {
-                                class: "flex items-center gap-2 overflow-hidden",
-                                div {
-                                    class: "relative flex items-center justify-center w-5 h-5 rounded-md bg-indigo-500/15 text-indigo-400 border border-indigo-500/30 flex-none",
-                                    svg {
-                                        class: "w-3 h-3 fill-none stroke-current stroke-2",
-                                        view_box: "0 0 24 24",
-                                        rect { x: "4", y: "4", width: "16", height: "16", rx: "2" }
-                                        rect { x: "9", y: "9", width: "6", height: "6" }
-                                        line { x1: "9", y1: "1", x2: "9", y2: "4" }
-                                        line { x1: "15", y1: "1", x2: "15", y2: "4" }
-                                        line { x1: "9", y1: "20", x2: "9", y2: "23" }
-                                        line { x1: "15", y1: "20", x2: "15", y2: "23" }
-                                        line { x1: "20", y1: "9", x2: "23", y2: "9" }
-                                        line { x1: "20", y1: "14", x2: "23", y2: "14" }
-                                        line { x1: "1", y1: "9", x2: "4", y2: "9" }
-                                        line { x1: "1", y1: "14", x2: "4", y2: "14" }
-                                    }
-                                    div {
-                                        class: "absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-emerald-400 ring-1 ring-zinc-950 animate-pulse"
-                                    }
-                                }
-                                {
-                                    let ag_idx = *selected_agent_idx.read();
-                                    let agent_list = agents.read();
-                                    let current_agent = &agent_list[ag_idx.min(agent_list.len() - 1)];
-                                    rsx! {
-                                        span {
-                                            class: "truncate font-medium text-xs",
-                                            style: "color: var(--kyo-fg-primary);",
-                                            "{current_agent.name}"
-                                        }
-                                    }
-                                }
-                            }
-                            svg {
-                                class: if *is_agent_menu_open.read() {
-                                    "w-3.5 h-3.5 text-zinc-400 transition-transform rotate-180 flex-none"
-                                } else {
-                                    "w-3.5 h-3.5 text-zinc-400 transition-transform flex-none"
-                                },
-                                view_box: "0 0 24 24",
-                                fill: "none",
-                                stroke: "currentColor",
-                                stroke_width: "2",
-                                stroke_linecap: "round",
-                                stroke_linejoin: "round",
-                                path { d: "M6 9l6 6 6-6" }
-                            }
-                        }
-
-                        // Agent dropdown menu
-                        if *is_agent_menu_open.read() {
-                            div {
-                                class: "sidebar-agent-dropdown",
-                                for (idx, agent) in agents.read().iter().enumerate() {
-                                    {
-                                        let is_selected = idx == *selected_agent_idx.read();
-                                        rsx! {
-                                            button {
-                                                key: "{agent.id}",
-                                                class: if is_selected {
-                                                    "sidebar-agent-item selected"
-                                                } else {
-                                                    "sidebar-agent-item"
-                                                },
-                                                onclick: move |_| {
-                                                    selected_agent_idx.set(idx);
-                                                    is_agent_menu_open.set(false);
-                                                },
-                                                div {
-                                                    class: "w-3 h-3 mt-0.5 rounded-full bg-gradient-to-tr {agent.avatar_gradient} flex-none"
-                                                }
-                                                div {
-                                                    class: "flex flex-col min-w-0 flex-1",
-                                                    div {
-                                                        class: "flex items-center justify-between gap-2",
-                                                        span { class: "text-xs font-semibold text-zinc-200 truncate", "{agent.name}" }
-                                                        span { class: "text-[10px] font-mono text-zinc-500 flex-none", "{agent.model}" }
-                                                    }
-                                                    span { class: "text-[11px] text-zinc-400 truncate", "{agent.description}" }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    Navigation {}
                 }
 
-                // ------------------------------------------------------------
-                // 2. SCROLLABLE CENTER: Quick Search + Workspaces & Chats
-                // ------------------------------------------------------------
-                div {
-                    class: "flex-1 min-h-0 overflow-y-auto px-2.5 py-3 flex flex-col gap-3",
-
-
-                    // Section Title: Espacios de Trabajo con botón rápido de añadir
-                    div {
-                        class: "sidebar-section-title",
-                        span { "Espacios de Trabajo" }
-                        div {
-                            class: "flex items-center gap-1.5",
-                            span {
-                                class: if cloud_account.is_some() { "workspace-badge workspace-badge-cloud" } else { "workspace-badge" },
-                                title: if cloud_account.is_some() {
-                                    "{local_ws_count} locales · {cloud_spaces_total} en Kyō Web"
-                                } else {
-                                    "{local_ws_count} locales"
-                                },
-                                "{local_ws_count + cloud_spaces_total}"
-                            }
-                            button {
-                                class: "p-0.5 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer",
-                                title: "Crear espacio de trabajo",
-                                onclick: move |_| {
-                                    if let Some(mut av) = active_view {
-                                        av.set(ActiveView::Dashboard);
-                                    }
-                                },
-                                svg {
-                                    class: "w-3.5 h-3.5",
-                                    view_box: "0 0 24 24",
-                                    fill: "none",
-                                    stroke: "currentColor",
-                                    stroke_width: "2.5",
-                                    stroke_linecap: "round",
-                                    stroke_linejoin: "round",
-                                    path { d: "M12 5v14M5 12h14" }
-                                }
-                            }
-                        }
-                    }
-
-                    // SEGMENTED CONTROL: alcance del listado (solo con Kyō Web conectado)
-                    if cloud_account.is_some() {
-                        {
-                            let scope_now = *scope_filter.read();
-                            rsx! {
-                                div {
-                                    class: "sb-segmented sb-segmented-block",
-                                    role: "radiogroup",
-                                    aria_label: "Filtrar espacios",
-                                    for (scope, label) in [
-                                        (SidebarScope::All, "Todo"),
-                                        (SidebarScope::Local, "Local"),
-                                        (SidebarScope::Cloud, "Nube"),
-                                    ] {
-                                        button {
-                                            key: "{label}",
-                                            class: if scope_now == scope { "sb-segment is-selected" } else { "sb-segment" },
-                                            role: "radio",
-                                            aria_checked: if scope_now == scope { "true" } else { "false" },
-                                            onclick: move |_| scope_filter.set(scope),
-                                            "{label}"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Workspaces List (Accordion)
-                    if cloud_account.is_none() || *scope_filter.read() != SidebarScope::Cloud {
-                    div {
-                        class: "flex flex-col gap-1.5",
-                        if workspaces.read().is_empty() {
-                            if cloud_account.is_none() {
-                                div {
-                                    class: "sidebar-empty-hint",
-                                    p { "Sin espacios locales" }
-                                    button {
-                                        class: "sidebar-inline-link",
-                                        onclick: move |_| {
-                                            if let Some(mut av) = active_view {
-                                                av.set(ActiveView::Dashboard);
-                                            }
-                                        },
-                                        "Conectar Kyō Web para ver tus espacios"
-                                    }
-                                }
-                            }
-                        } else {
-                            for (ws_idx, ws) in workspaces.read().iter().enumerate() {
-                                {
-                                    let is_expanded = ws.is_expanded;
-                                    let query = search_query.read().to_lowercase();
-                                    let filtered_chats: Vec<&ChatSummary> = ws.chats.iter()
-                                        .filter(|c| query.is_empty() || c.title.to_lowercase().contains(&query))
-                                        .collect();
-
-                                    rsx! {
-                                        div {
-                                            key: "{ws.id}",
-                                            class: "workspace-card",
-
-                                            // Level 1: Workspace Header Button
-                                            button {
-                                                class: "workspace-header-btn",
-                                                onclick: move |_| {
-                                                    let mut ws_list = workspaces.write();
-                                                    ws_list[ws_idx].is_expanded = !ws_list[ws_idx].is_expanded;
-                                                },
-                                                div {
-                                                    class: "flex items-center gap-2 min-w-0 flex-1",
-                                                    svg {
-                                                        class: "w-3.5 h-3.5 {ws.icon_color} flex-none",
-                                                        view_box: "0 0 24 24",
-                                                        fill: "none",
-                                                        stroke: "currentColor",
-                                                        stroke_width: "2",
-                                                        stroke_linecap: "round",
-                                                        stroke_linejoin: "round",
-                                                        path { d: "M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" }
-                                                    }
-                                                    span {
-                                                        class: "truncate",
-                                                        "{ws.name}"
-                                                    }
-                                                }
-                                                div {
-                                                    class: "flex items-center gap-1.5 flex-none",
-                                                    span {
-                                                        class: "workspace-badge",
-                                                        "{filtered_chats.len()}"
-                                                    }
-                                                    svg {
-                                                        class: if is_expanded {
-                                                            "w-3 h-3 text-zinc-400 transition-transform rotate-90"
-                                                        } else {
-                                                            "w-3 h-3 text-zinc-400 transition-transform"
-                                                        },
-                                                        view_box: "0 0 24 24",
-                                                        fill: "none",
-                                                        stroke: "currentColor",
-                                                        stroke_width: "2",
-                                                        path { d: "M9 18l6-6-6-6" }
-                                                    }
-                                                }
-                                            }
-
-                                            // Level 2: Nested Chats List
-                                            if is_expanded {
-                                                div {
-                                                    class: "chat-sublist",
-                                                    if filtered_chats.is_empty() {
-                                                        div {
-                                                            class: "px-3 py-2 text-[11px] text-zinc-500 italic",
-                                                            "No matching chats"
-                                                        }
-                                                    } else {
-                                                        for chat in filtered_chats.iter() {
-                                                            {
-                                                                let is_active = chat.is_active;
-                                                                let chat_id = chat.id.clone();
-                                                                rsx! {
-                                                                    button {
-                                                                        key: "{chat.id}",
-                                                                        class: if is_active {
-                                                                            "chat-item-btn active"
-                                                                        } else {
-                                                                            "chat-item-btn"
-                                                                        },
-                                                                        onclick: move |_| {
-                                                                            if let Some(mut av) = active_view {
-                                                                                av.set(ActiveView::Chat);
-                                                                            }
-                                                                            // Set active chat
-                                                                            let mut ws_list = workspaces.write();
-                                                                            for w in ws_list.iter_mut() {
-                                                                                for c in w.chats.iter_mut() {
-                                                                                    c.is_active = c.id == chat_id;
-                                                                                }
-                                                                            }
-                                                                            if let Some(ref handler) = props.on_select_chat {
-                                                                                handler.call(chat_id.clone());
-                                                                            }
-                                                                        },
-                                                                    div {
-                                                                        class: "flex items-center gap-2 min-w-0 flex-1",
-                                                                        svg {
-                                                                            class: if is_active { "w-3 h-3 text-indigo-400 flex-none" } else { "w-3 h-3 text-zinc-500 flex-none" },
-                                                                            view_box: "0 0 24 24",
-                                                                            fill: "none",
-                                                                            stroke: "currentColor",
-                                                                            stroke_width: "2",
-                                                                            path { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }
-                                                                        }
-                                                                        span {
-                                                                            class: "truncate",
-                                                                            "{chat.title}"
-                                                                        }
-                                                                    }
-                                                                    span {
-                                                                        class: "text-[10px] font-mono text-zinc-500 flex-none pl-1",
-                                                                        "{chat.time_label}"
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    }
-
-                    // Espacios y bóvedas sincronizados desde Kyō Web
-                    if let Some(acc) = cloud_account.clone().filter(|_| *scope_filter.read() != SidebarScope::Local) {
-                        {
-                            let ctx_now = cloud_context.read().clone();
-                            let active_res: Option<CloudResource> = ctx_now.or_else(|| acc.primary_vault_resource());
-                            let query = search_query.read().to_lowercase();
-                            let cloud_spaces: Vec<CloudResource> = acc.spaces.iter()
-                                .filter(|s| query.is_empty() || s.name.to_lowercase().contains(&query))
-                                .take(SIDEBAR_CLOUD_PREVIEW)
-                                .cloned()
-                                .collect();
-                            let active_id = active_res.as_ref().map(|r| r.id.clone());
-                            rsx! {
-                                div {
-                                    class: "sidebar-cloud",
-                                    div {
-                                        class: "sidebar-cloud-title",
-                                        Icon { d: ICON_CLOUD, class: "dk-ic-xs" }
-                                        span { "Kyō Web" }
-                                        span { class: "sidebar-cloud-live", span { class: "dk-dot dk-dot-ok" } "Sincronizado" }
-                                    }
-
-                                    if let Some(res) = active_res.clone() {
-                                        {
-                                            let is_vault = res.kind == CloudResourceKind::Vault;
-                                            let pick = res.clone();
-                                            let chat_pick = res.clone();
-                                            rsx! {
-                                                div {
-                                                    class: if is_vault { "sb-connected sb-connected-fill" } else { "flex items-center w-full" },
-                                                    role: "group",
-                                                    aria_label: "Acciones del contexto activo",
-                                                    button {
-                                                        class: if is_vault { "sidebar-cloud-active sb-connected-item flex-1 min-w-0" } else { "sidebar-cloud-active flex-1 min-w-0" },
-                                                        title: if is_vault { "Ver y explorar archivos de esta bóveda" } else { "Iniciar un nuevo chat con este contexto" },
-                                                        onclick: move |_| {
-                                                            cloud_context.set(Some(pick.clone()));
-                                                            if let Some(mut av) = active_view {
-                                                                if is_vault {
-                                                                    av.set(ActiveView::Vault);
-                                                                } else {
-                                                                    av.set(ActiveView::Chat);
-                                                                }
-                                                            }
-                                                            if !is_vault {
-                                                                if let Some(ref handler) = props.on_new_chat {
-                                                                    handler.call(());
-                                                                }
-                                                            }
-                                                        },
-                                                        span {
-                                                            class: "sidebar-cloud-active-icon",
-                                                            Icon { d: if is_vault { ICON_VAULT } else { ICON_FOLDER }, class: "dk-ic-sm" }
-                                                        }
-                                                        span {
-                                                            class: "sidebar-cloud-active-text",
-                                                            span { class: "sidebar-cloud-eyebrow", if is_vault { "Bóveda activa" } else { "Espacio activo" } }
-                                                            span { class: "sidebar-cloud-name", "{res.name}" }
-                                                        }
-                                                        if is_vault {
-                                                            Icon { d: ICON_FOLDER, class: "dk-ic-sm sidebar-cloud-cta" }
-                                                        } else {
-                                                            Icon { d: ICON_CHAT, class: "dk-ic-sm sidebar-cloud-cta" }
-                                                        }
-                                                    }
-                                                    if is_vault {
-                                                        button {
-                                                            class: "sb-connected-item sb-connected-icon",
-                                                            title: "Chatear con esta bóveda",
-                                                            onclick: move |_| {
-                                                                cloud_context.set(Some(chat_pick.clone()));
-                                                                if let Some(mut av) = active_view {
-                                                                    av.set(ActiveView::Chat);
-                                                                }
-                                                                if let Some(ref handler) = props.on_new_chat {
-                                                                    handler.call(());
-                                                                }
-                                                            },
-                                                            Icon { d: ICON_CHAT, class: "dk-ic-sm" }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    for space in cloud_spaces.iter() {
-                                        {
-                                            let pick = space.clone();
-                                            let mut open_space = kyo_cloud.open_space;
-                                            let mut open_page = kyo_cloud.open_page;
-                                            let is_active = active_id.as_deref() == Some(space.id.as_str())
-                                                || (active_view.map(|av| *av.read()) == Some(ActiveView::Space)
-                                                    && open_space.read().as_deref() == Some(space.id.as_str()));
-                                            rsx! {
-                                                button {
-                                                    key: "cloud-{space.id}",
-                                                    class: if is_active { "chat-item-btn active" } else { "chat-item-btn" },
-                                                    title: "Abrir este espacio",
-                                                    onclick: move |_| {
-                                                        if let Some(mut s) = is_settings_open {
-                                                            s.0.set(false);
-                                                        }
-                                                        if open_space.peek().as_deref() != Some(pick.id.as_str()) {
-                                                            open_page.set(None);
-                                                        }
-                                                        open_space.set(Some(pick.id.clone()));
-                                                        if let Some(mut av) = active_view {
-                                                            av.set(ActiveView::Space);
-                                                        }
-                                                    },
-                                                    div {
-                                                        class: "flex items-center gap-2 min-w-0 flex-1",
-                                                        Icon { d: ICON_FOLDER, class: "dk-ic-xs flex-none" }
-                                                        span { class: "truncate", "{space.name}" }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    if cloud_spaces_total > 0 {
-                                        button {
-                                            class: "sidebar-inline-link",
-                                            onclick: move |_| {
-                                                if let Some(mut s) = is_settings_open {
-                                                    s.0.set(false);
-                                                }
-                                                if let Some(mut av) = active_view {
-                                                    av.set(ActiveView::Dashboard);
-                                                }
-                                            },
-                                            "Ver los {cloud_spaces_total} espacios de la nube →"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                }
+                Conversations { search_query }
 
                 // ------------------------------------------------------------
                 // 2b. MUSIC WIDGET: Now Playing / Spotify & SMTC Controls
@@ -1181,5 +450,489 @@ pub fn Sidebar(props: SidebarProps) -> Element {
                 }
             }
         }
+    }
+}
+
+/// Vistas de la aplicación. Las menos usadas quedan plegadas.
+#[component]
+fn Navigation() -> Element {
+    let mut more = use_signal(|| false);
+    let agent = try_use_context::<AgentState>();
+    let modules = try_use_context::<crate::dev_modules::DevModulesState>();
+    let vm = try_use_context::<crate::vm_state::TerminalContext>();
+    let installing = modules.is_some_and(|m| m.job.read().is_some());
+    let vm_on = vm.is_some_and(|v| v.ubuntu_status.read().is_running());
+    let inside = matches!(current_view(), Some(ActiveView::Modules | ActiveView::Terminal | ActiveView::Server));
+    let expanded = *more.read() || inside;
+    rsx! {
+        nav { class: "sb-vgroup", aria_label: "Navegación principal",
+            NavItem { view: ActiveView::Dashboard, icon: ICON_GRID, label: "Panel de control", hint: "Conexión con Kyō Web y resumen de tu cuenta" }
+            NavItem { view: ActiveView::Agent, icon: ICON_AGENT, label: "Agente", hint: "Agente que lee, edita y ejecuta en una carpeta de tu equipo",
+                if agent.is_some_and(|a| a.needs_approval()) {
+                    span { class: "sb-count", title: "Espera tu permiso", "!" }
+                } else if agent.is_some_and(|a| a.is_running()) {
+                    span { class: "md-spinner", title: "Trabajando" }
+                }
+            }
+            NavItem { view: ActiveView::Projects, icon: ICON_PROMPT, label: "Proyectos & CLI", hint: "Vincular proyectos, gestionar tokens y herramientas MCP (kyo-cli)" }
+            NavItem { view: ActiveView::Vault, icon: ICON_VAULT, label: "Bóveda", hint: "Archivos y carpetas de tus bóvedas locales y en la nube" }
+            button {
+                class: "sb-vgroup-item",
+                aria_expanded: if expanded { "true" } else { "false" },
+                title: "Módulos, terminal y servidor Ubuntu",
+                disabled: inside,
+                onclick: move |_| more.toggle(),
+                Icon { d: ICON_CHEVRON, class: if expanded { "sb-vgroup-icon sb-chevron is-open" } else { "sb-vgroup-icon sb-chevron" } }
+                span { class: "sb-vgroup-label", "Herramientas" }
+                if !expanded && installing {
+                    span { class: "md-spinner", title: "Instalación en curso" }
+                } else if !expanded && vm_on {
+                    span { class: "sb-count", title: "Servidor Ubuntu encendido", "ON" }
+                }
+            }
+            if expanded {
+                NavItem { view: ActiveView::Modules, icon: crate::modules_view::ICON_PACKAGE, label: "Módulos", hint: "Instalar Docker, Rust, Go, Node, Figma, Notion y otros módulos de desarrollo",
+                    if installing {
+                        span { class: "md-spinner", title: "Instalación en curso" }
+                    }
+                }
+                NavItem { view: ActiveView::Terminal, icon: ICON_TERMINAL, label: "Terminal", hint: "CMD, PowerShell (también como administrador), WSL y SSH" }
+                NavItem { view: ActiveView::Server, icon: ICON_SERVER, label: "Servidor Ubuntu", hint: "Ubuntu Server local (máquina virtual)",
+                    if vm_on {
+                        span { class: "sb-count", title: "Encendido", "ON" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn NavItem(view: ActiveView, icon: &'static str, label: &'static str, hint: &'static str, children: Element) -> Element {
+    let active = current_view() == Some(view);
+    rsx! {
+        button {
+            class: if active { "sb-vgroup-item is-active" } else { "sb-vgroup-item" },
+            aria_current: if active { "page" } else { "false" },
+            title: hint,
+            onclick: move |_| go(view),
+            Icon { d: icon, class: "sb-vgroup-icon" }
+            span { class: "sb-vgroup-label", "{label}" }
+            {children}
+        }
+    }
+}
+
+/// Buscador y lista de conversaciones.
+#[component]
+fn Conversations(mut search_query: Signal<String>) -> Element {
+    let chats = use_chats();
+    let cloud = use_kyo_cloud();
+    let agent = try_use_context::<AgentState>();
+    let mut tab = use_signal(|| Tab::Chats);
+    // Se releen del disco al cambiar de vista, que es cuando pueden haber cambiado.
+    let sessions = use_memo(move || {
+        let _ = (current_view(), agent.map(|a| a.is_running()));
+        saved_sessions()
+    });
+    let projects = use_memo(move || {
+        let _ = current_view();
+        local_projects()
+    });
+
+    let query = search_query.read().trim().to_lowercase();
+    let mut entries: Vec<Entry> = chats.list().into_iter().map(Entry::chat).collect();
+    entries.extend(sessions.read().iter().cloned().map(Entry::agent));
+    entries.sort_by_key(|e| std::cmp::Reverse(e.updated_at));
+    let nothing_yet = entries.is_empty();
+    let now = *tab.read();
+
+    rsx! {
+        div { class: "sb-chats-head",
+            div { class: "sidebar-search-box",
+                div { class: "sidebar-search-icon",
+                    Icon { d: "M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0zM21 21l-4.35-4.35", class: "w-3.5 h-3.5" }
+                }
+                input {
+                    class: "sidebar-search-input",
+                    r#type: "search",
+                    aria_label: "Buscar chats y proyectos",
+                    placeholder: "Buscar chats y proyectos…",
+                    value: "{search_query}",
+                    oninput: move |e| search_query.set(e.value()),
+                }
+            }
+            div { class: "sb-segmented sb-segmented-block", role: "group", aria_label: "Ver conversaciones por",
+                for (value, label) in [(Tab::Chats, "Chats"), (Tab::Projects, "Proyectos")] {
+                    button {
+                        key: "{label}",
+                        class: if now == value { "sb-segment is-selected" } else { "sb-segment" },
+                        aria_pressed: if now == value { "true" } else { "false" },
+                        onclick: move |_| tab.set(value),
+                        "{label}"
+                    }
+                }
+            }
+        }
+        div { class: "sb-chats",
+            if now == Tab::Projects {
+                {
+                    let (local, remote): (Vec<Entry>, Vec<Entry>) =
+                        entries.into_iter().filter(|e| e.link != ChatLink::General).partition(|e| e.link.is_local());
+                    let (empty, action) = if cloud.account().is_some() {
+                        ("Tu cuenta no tiene espacios.", "Ver tu cuenta")
+                    } else {
+                        ("Sin conexión con Kyō Web.", "Conectar")
+                    };
+                    rsx! {
+                        ProjectSection {
+                            title: "En este equipo",
+                            icon: ICON_FOLDER,
+                            groups: group(projects.read().clone(), &local),
+                            query: query.clone(),
+                            empty: "Sin proyectos locales.",
+                            action: "Vincular una carpeta",
+                            view: ActiveView::Projects,
+                        }
+                        ProjectSection {
+                            title: "Kyō Web",
+                            icon: ICON_CLOUD,
+                            groups: group(cloud_links(&cloud), &remote),
+                            query,
+                            empty,
+                            action,
+                            view: ActiveView::Dashboard,
+                        }
+                    }
+                }
+            } else {
+                {
+                    let shown: Vec<Entry> = entries.into_iter().filter(|e| e.matches(&query)).collect();
+                    let mut periods: Vec<(&'static str, Vec<Entry>)> = Vec::new();
+                    for e in shown {
+                        let label = period(e.updated_at);
+                        match periods.last_mut() {
+                            Some((l, list)) if *l == label => list.push(e),
+                            _ => periods.push((label, vec![e])),
+                        }
+                    }
+                    rsx! {
+                        if nothing_yet {
+                            p { class: "sb-hint", "Aquí aparecerán tus chats. Empieza uno con «Nueva conversación»." }
+                        } else if periods.is_empty() {
+                            p { class: "sb-hint", "Ningún chat coincide con la búsqueda." }
+                        }
+                        for (label, list) in periods {
+                            section { key: "{label}",
+                                h2 { class: "sidebar-section-title", "{label}" }
+                                for entry in list {
+                                    EntryRow { key: "{entry.key()}", entry, show_link: true }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn ProjectSection(
+    title: &'static str,
+    icon: &'static str,
+    groups: Vec<Group>,
+    query: String,
+    empty: &'static str,
+    action: &'static str,
+    view: ActiveView,
+) -> Element {
+    let mut show_all = use_signal(|| false);
+    let none = groups.is_empty();
+    let searching = !query.is_empty();
+    let found: Vec<Group> = groups
+        .into_iter()
+        .filter_map(|mut g| {
+            if !g.link.name().to_lowercase().contains(&query) {
+                g.entries.retain(|e| e.matches(&query));
+                if g.entries.is_empty() {
+                    return None;
+                }
+            }
+            Some(g)
+        })
+        .collect();
+    let used = found.iter().filter(|g| !g.entries.is_empty()).count();
+    let limit = if searching || *show_all.read() { found.len() } else { used + PREVIEW };
+    let hidden = found.len().saturating_sub(limit);
+    rsx! {
+        section {
+            h2 { class: "sidebar-section-title",
+                span { class: "sb-section-name", Icon { d: icon, class: "dk-ic-xs" } "{title}" }
+            }
+            if none {
+                p { class: "sb-hint", "{empty} "
+                    button { class: "sidebar-inline-link", onclick: move |_| go(view), "{action}" }
+                }
+            } else if found.is_empty() {
+                p { class: "sb-hint", "Sin coincidencias." }
+            }
+            for g in found.into_iter().take(limit) {
+                ProjectRow { key: "{g.link.key()}", group: g, force_open: searching }
+            }
+            if hidden > 0 {
+                button { class: "sidebar-inline-link", onclick: move |_| show_all.set(true), "Ver {hidden} más" }
+            }
+        }
+    }
+}
+
+/// Proyecto con sus conversaciones.
+#[component]
+fn ProjectRow(group: Group, force_open: bool) -> Element {
+    let chats = use_chats();
+    let cloud = use_kyo_cloud();
+    let mut open = use_signal(|| false);
+    let Group { link, entries } = group;
+    let expanded = *open.read() || (force_open && !entries.is_empty());
+    let count = entries.len();
+    let is_vault = matches!(link, ChatLink::Vault { .. });
+    let (start, target) = (link.clone(), link.clone());
+    let hint = match &link {
+        ChatLink::Project { root, .. } => root.clone(),
+        l => l.name().to_string(),
+    };
+    rsx! {
+        div { class: "sb-project",
+            div { class: "sb-row",
+                button {
+                    class: "sb-row-main",
+                    title: "{hint}",
+                    aria_expanded: if expanded { "true" } else { "false" },
+                    onclick: move |_| open.toggle(),
+                    Icon { d: ICON_CHEVRON, class: if expanded { "dk-ic-xs sb-chevron is-open" } else { "dk-ic-xs sb-chevron" } }
+                    if is_vault {
+                        Icon { d: ICON_VAULT, class: "dk-ic-xs" }
+                    }
+                    span { class: "sb-row-title", "{link.name()}" }
+                    if count > 0 {
+                        span { class: "sb-count", title: "Conversaciones", "{count}" }
+                    }
+                }
+                button {
+                    class: "sb-row-btn",
+                    title: "Nuevo chat sobre {link.name()}",
+                    aria_label: "Nuevo chat sobre {link.name()}",
+                    onclick: move |_| {
+                        chats.start(start.clone());
+                        go(ActiveView::Chat);
+                    },
+                    Icon { d: ICON_PLUS, class: "dk-ic-xs" }
+                }
+            }
+            if expanded {
+                div { class: "sb-children",
+                    for entry in entries {
+                        EntryRow { key: "{entry.key()}", entry, show_link: false }
+                    }
+                    if count == 0 {
+                        p { class: "sb-hint", "Aún no hay chats. Crea uno con +." }
+                    }
+                    button {
+                        class: "sidebar-inline-link",
+                        onclick: move |_| open_link(&target, cloud),
+                        match &link {
+                            ChatLink::Space { .. } => "Abrir espacio",
+                            ChatLink::Vault { .. } => "Abrir bóveda",
+                            _ => "Gestionar proyecto",
+                        }
+                        Icon { d: ICON_ARROW_RIGHT, class: "dk-ic-xs" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn open_link(link: &ChatLink, mut cloud: crate::dashboard::KyoCloud) {
+    use crate::dashboard::{CloudResource, CloudResourceKind};
+    match link {
+        ChatLink::Space { id, .. } => {
+            if cloud.open_space.peek().as_ref() != Some(id) {
+                cloud.open_page.set(None);
+            }
+            cloud.open_space.set(Some(id.clone()));
+            go(ActiveView::Space);
+        }
+        ChatLink::Vault { id, name } => {
+            let kind = CloudResourceKind::Vault;
+            cloud.active_context.set(Some(CloudResource { id: id.clone(), name: name.clone(), kind }));
+            go(ActiveView::Vault);
+        }
+        _ => go(ActiveView::Projects),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum RowMenu {
+    Closed,
+    Actions,
+    Rename,
+    Delete,
+}
+
+#[component]
+fn EntryRow(entry: Entry, show_link: bool) -> Element {
+    let chats = use_chats();
+    let agent = try_use_context::<AgentState>();
+    let mut menu = use_signal(|| RowMenu::Closed);
+    let mut name = use_signal(String::new);
+    let Entry { title, link, source, .. } = entry;
+    let (active, busy, waiting, blocked) = match &source {
+        Source::Chat(id) => {
+            let open = chats.find_open(*id);
+            (
+                current_view() == Some(ActiveView::Chat) && chats.current().id == *id,
+                open.is_some_and(|c| *c.is_generating.read()),
+                open.is_some_and(|c| c.agent.needs_user()),
+                false,
+            )
+        }
+        Source::Agent(s) => {
+            let open = agent.is_some_and(|a| a.is_open(s));
+            let running = agent.is_some_and(|a| a.is_running());
+            (
+                current_view() == Some(ActiveView::Agent) && open,
+                open && running,
+                open && agent.is_some_and(|a| a.needs_approval()),
+                running && !open,
+            )
+        }
+    };
+    let id = match source {
+        Source::Chat(id) => Some(id),
+        Source::Agent(_) => None,
+    };
+    let state = *menu.read();
+    let old_title = title.clone();
+    let mut rename = move || {
+        if let Some(id) = id {
+            chats.rename(id, &name.peek());
+        }
+        menu.set(RowMenu::Closed);
+    };
+    rsx! {
+        div { class: "sb-entry",
+            div { class: if active { "sb-row is-active" } else { "sb-row" },
+                button {
+                    class: "sb-row-main",
+                    title: if blocked { "El agente está trabajando en otra sesión" } else { "{title}" },
+                    aria_current: if active { "true" } else { "false" },
+                    disabled: blocked,
+                    onclick: move |_| match &source {
+                        Source::Chat(id) => {
+                            chats.select(*id);
+                            go(ActiveView::Chat);
+                        }
+                        Source::Agent(s) => {
+                            if let Some(a) = agent {
+                                a.open_saved(s);
+                            }
+                            go(ActiveView::Agent);
+                        }
+                    },
+                    Icon { d: if id.is_some() { ICON_CHAT } else { ICON_AGENT }, class: "dk-ic-xs" }
+                    span { class: "sb-row-text",
+                        span { class: "sb-row-title", "{title}" }
+                        if show_link && link != ChatLink::General {
+                            span { class: "sb-row-link", "{link.name()}" }
+                        }
+                    }
+                    if waiting {
+                        span { class: "sb-count", title: "Espera tu respuesta", "!" }
+                    } else if busy {
+                        span { class: "md-spinner", title: "Respondiendo" }
+                    }
+                }
+                if id.is_some() {
+                    button {
+                        class: "sb-row-btn",
+                        title: "Opciones",
+                        aria_label: "Opciones de {title}",
+                        aria_expanded: if state == RowMenu::Closed { "false" } else { "true" },
+                        onclick: move |_| menu.set(if state == RowMenu::Closed { RowMenu::Actions } else { RowMenu::Closed }),
+                        Icon { d: ICON_MORE, class: "dk-ic-sm" }
+                    }
+                }
+            }
+            match state {
+                RowMenu::Closed => rsx! {},
+                RowMenu::Actions => rsx! {
+                    div { class: "sb-row-menu",
+                        button {
+                            class: "dk-btn dk-btn-secondary dk-btn-xs",
+                            onclick: move |_| {
+                                name.set(old_title.clone());
+                                menu.set(RowMenu::Rename);
+                            },
+                            "Renombrar"
+                        }
+                        button { class: "dk-btn dk-btn-danger dk-btn-xs", onclick: move |_| menu.set(RowMenu::Delete), "Eliminar" }
+                    }
+                },
+                RowMenu::Rename => rsx! {
+                    div { class: "sb-row-menu",
+                        input {
+                            class: "sidebar-search-input sb-rename",
+                            aria_label: "Nuevo nombre",
+                            value: "{name}",
+                            onmounted: move |e| async move {
+                                let _ = e.set_focus(true).await;
+                            },
+                            oninput: move |e| name.set(e.value()),
+                            onkeydown: move |e: KeyboardEvent| match e.key() {
+                                Key::Enter => rename(),
+                                Key::Escape => menu.set(RowMenu::Closed),
+                                _ => {}
+                            },
+                        }
+                        button { class: "dk-btn dk-btn-primary dk-btn-xs", onclick: move |_| rename(), "Guardar" }
+                    }
+                },
+                RowMenu::Delete => rsx! {
+                    div { class: "sb-row-menu", role: "alertdialog", aria_label: "Eliminar chat",
+                        p { class: "sb-hint", "¿Eliminar este chat? No se puede deshacer." }
+                        button {
+                            class: "dk-btn dk-btn-danger dk-btn-xs",
+                            onclick: move |_| {
+                                if let Some(id) = id {
+                                    chats.delete(id);
+                                }
+                            },
+                            "Eliminar"
+                        }
+                        button { class: "dk-btn dk-btn-secondary dk-btn-xs", onclick: move |_| menu.set(RowMenu::Closed), "Cancelar" }
+                    }
+                },
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_put_conversations_under_their_project() {
+        let space = |id: &str| ChatLink::Space { id: id.into(), name: format!("Espacio {id}") };
+        let entry = |id: u64, link: ChatLink| {
+            Entry::chat(ChatMeta { id, title: format!("chat {id}"), link, updated_at: id })
+        };
+        let entries = [entry(9, ChatLink::General), entry(5, space("b")), entry(3, space("z")), entry(2, space("b"))];
+        let groups = group(vec![space("a"), space("b")], &entries);
+        let summary: Vec<(String, usize)> = groups.iter().map(|g| (g.link.key(), g.entries.len())).collect();
+        assert_eq!(summary, [("space:b".into(), 2), ("space:z".into(), 1), ("space:a".into(), 0)]);
+        assert!(entries[1].matches("espacio b") && !entries[1].matches("chat 9"));
     }
 }

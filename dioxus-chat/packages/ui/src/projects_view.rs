@@ -85,6 +85,7 @@ fn expiry_text(row: &ProjectRow) -> (String, &'static str) {
 #[component]
 pub fn ProjectsView() -> Element {
     let mut active_view = use_context::<Signal<ActiveView>>();
+    let chats = crate::chats::use_chats();
     let cloud = use_kyo_cloud();
     let mut active_context = cloud.active_context;
 
@@ -796,11 +797,11 @@ pub fn ProjectsView() -> Element {
                                                                                         class: "dk-btn dk-btn-secondary dk-btn-xs",
                                                                                         onclick: move |_| {
                                                                                             let kind = if t_kind == "vault" { CloudResourceKind::Vault } else { CloudResourceKind::Space };
-                                                                                            active_context.set(Some(CloudResource {
-                                                                                                id: t_id.clone(),
-                                                                                                name: t_title.clone(),
-                                                                                                kind,
-                                                                                            }));
+                                                                                            let res = CloudResource { id: t_id.clone(), name: t_title.clone(), kind };
+                                                                                            if kind == CloudResourceKind::Space {
+                                                                                                chats.start((&res).into());
+                                                                                            }
+                                                                                            active_context.set(Some(res));
                                                                                             active_view.set(if kind == CloudResourceKind::Vault { ActiveView::Vault } else { ActiveView::Chat });
                                                                                         },
                                                                                         Icon { d: if tool.tool_type == "vault" { ICON_VAULT } else { ICON_CHAT }, class: "dk-ic-xs" }
