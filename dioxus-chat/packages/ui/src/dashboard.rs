@@ -3,8 +3,8 @@
 //! Diseño dirigido por estado:
 //! - **Desconectado / Error:** la tarjeta "Clave de Acceso (Token Key)" ocupa el primer plano
 //!   con un paso a paso (Obtener token → Pegar token → Conectar y sincronizar).
-//! - **Conectado:** banner con identidad + telemetría, recursos de Kyō Web (bóveda principal,
-//!   espacios y bóvedas) en la columna principal y credenciales colapsadas en un acordeón.
+//! - **Conectado:** identidad y acciones, franja de métricas, bóveda activa y lista de espacios
+//!   en la columna principal; conexión y credenciales (colapsadas) en la lateral.
 //!
 //! El estado de la conexión vive en el contexto [`KyoCloud`] para que la barra lateral
 //! refleje los espacios de la nube y para que sobreviva al cambio de vista.
@@ -35,11 +35,8 @@ pub(crate) const ICON_CHAT: &str = "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h
 pub(crate) const ICON_CHEVRON: &str = "M9 18l6-6-6-6";
 pub(crate) const ICON_POWER: &str = "M18.36 6.64a9 9 0 1 1-12.73 0M12 2v10";
 pub(crate) const ICON_ALERT: &str = "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 8v4M12 16h.01";
-pub(crate) const ICON_WIFI_OFF: &str = "M1 1l22 22M16.72 11.06A10.94 10.94 0 0 1 19 12.55M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.58 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01";
 pub(crate) const ICON_SERVER: &str = "M2 4h20v6H2zM2 14h20v6H2zM6 7h.01M6 17h.01";
 pub(crate) const ICON_CLOCK: &str = "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2";
-pub(crate) const ICON_ACTIVITY: &str = "M22 12h-4l-3 9L9 3l-3 9H2";
-pub(crate) const ICON_SIDEBAR: &str = "M3 3h18v18H3zM9 3v18M13 9l3 3-3 3";
 pub(crate) const ICON_EYE: &str = "M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z";
 pub(crate) const ICON_EYE_OFF: &str = "M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24M1 1l22 22";
 pub(crate) const ICON_X: &str = "M18 6L6 18M6 6l12 12";
@@ -186,14 +183,7 @@ pub fn use_kyo_cloud() -> KyoCloud {
 
 /// Formatea una marca temporal básica en UTC para la última verificación.
 fn get_current_time_str() -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let sec = now % 60;
-    let min = (now / 60) % 60;
-    let hr = (now / 3600) % 24;
-    format!("{:02}:{:02}:{:02} UTC", hr, min, sec)
+    chrono::Local::now().format("%H:%M").to_string()
 }
 
 /// Abre una URL en el navegador predeterminado del sistema operativo (sin shell).
@@ -785,12 +775,7 @@ pub fn Dashboard() -> Element {
             // ── Cabecera Superior del Panel ─────────────────────────────────
             header {
                 class: "dk-topbar",
-                div {
-                    class: "flex items-center gap-3",
-                    div { class: "dk-topbar-icon", Icon { d: ICON_GRID } }
-                    h1 { class: "dk-topbar-title", "Panel de control" }
-                    span { class: "dk-chip dk-chip-mono", "Conexión Kyō Web" }
-                }
+                h1 { class: "dk-topbar-title", "Panel de control" }
                 {
                     match &status_snapshot {
                         ConnectionStatus::Connected { .. } => rsx! {
@@ -816,7 +801,7 @@ pub fn Dashboard() -> Element {
             main {
                 class: "dk-scroll",
                 div {
-                    class: "dashboard-canvas",
+                    class: "dashboard-canvas pc-canvas",
 
                     // ════════════════════════════════════════════════════════
                     // 1. BANNER DE ESTADO
@@ -827,63 +812,81 @@ pub fn Dashboard() -> Element {
                                 let acc = account.clone();
                                 let name = acc.as_ref().and_then(|a| a.username.clone()).unwrap_or_else(|| "Usuario autenticado".to_string());
                                 let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "K".to_string());
-                                let uid = acc.as_ref().and_then(|a| a.user_id).map(|id| format!("#{id}")).unwrap_or_else(|| "--".to_string());
-                                let role = acc.as_ref().and_then(|a| a.role.clone()).unwrap_or_else(|| "user".to_string()).to_uppercase();
+                                let role = acc.as_ref().and_then(|a| a.role.clone()).unwrap_or_else(|| "user".to_string());
+                                let account_line = match acc.as_ref().and_then(|a| a.user_id) {
+                                    Some(id) => format!("{role} · ID {id}"),
+                                    None => role,
+                                };
                                 let host = server_url.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_string();
-                                let lat_class = if *latency_ms < 150 { "dk-lat-good" } else if *latency_ms < 400 { "dk-lat-warn" } else { "dk-lat-bad" };
+                                let (lat_dot, lat_label) = if *latency_ms < 150 {
+                                    ("dk-dot dk-dot-ok", "Rápida")
+                                } else if *latency_ms < 400 {
+                                    ("dk-dot dk-dot-warn", "Aceptable")
+                                } else {
+                                    ("dk-dot dk-dot-danger", "Lenta")
+                                };
+                                let spaces_total = acc.as_ref().map(|a| a.spaces_count.unwrap_or(a.spaces.len())).unwrap_or(0);
+                                let vaults_total = acc.as_ref().map(|a| a.vaults_count.unwrap_or(a.vaults.len())).unwrap_or(0);
                                 rsx! {
                                     section {
-                                        class: "dk-hero dk-hero-ok",
+                                        class: "pc-head",
                                         div {
-                                            class: "dk-hero-identity",
-                                            div { class: "dk-avatar", "{initial}" }
+                                            class: "pc-identity",
+                                            div { class: "pc-avatar", "{initial}" }
                                             div {
-                                                class: "dk-hero-text",
-                                                div {
-                                                    class: "dk-hero-title-row",
-                                                    h2 { class: "dk-hero-name", "{name}" }
-                                                    span { class: "dk-chip dk-chip-mono", "ID: {uid}" }
-                                                    span { class: "dk-chip dk-chip-accent", "{role}" }
-                                                }
-                                                div {
-                                                    class: "dk-hero-meta",
-                                                    span { class: "dk-status-pill dk-status-ok", span { class: "dk-dot dk-dot-ok animate-pulse" } "ONLINE 200 OK" }
-                                                    span { class: "dk-meta-item", title: "Latencia RTT",
-                                                        Icon { d: ICON_ACTIVITY, class: "dk-ic-sm" }
-                                                        span { class: "dk-lat {lat_class}", "{latency_ms} ms" }
-                                                    }
-                                                    span { class: "dk-meta-item",
-                                                        Icon { d: ICON_CLOCK, class: "dk-ic-sm" }
-                                                        "Última sincronización: {last_checked}"
-                                                    }
-                                                    span { class: "dk-meta-item",
-                                                        Icon { d: ICON_SERVER, class: "dk-ic-sm" }
-                                                        "{host}"
-                                                    }
-                                                }
+                                                class: "pc-identity-text",
+                                                h2 { class: "pc-name", title: "{name}", "{name}" }
+                                                p { class: "pc-sub", "{account_line}" }
                                             }
                                         }
                                         div {
-                                            class: "dk-hero-actions",
+                                            class: "pc-actions",
+                                            div {
+                                                class: "sb-connected",
+                                                button {
+                                                    class: "sb-connected-item pc-group-item",
+                                                    onclick: move |_| active_view.set(ActiveView::Chat),
+                                                    Icon { d: ICON_CHAT, class: "dk-ic-sm" }
+                                                    "Chat"
+                                                }
+                                                button {
+                                                    class: "sb-connected-item pc-group-item",
+                                                    onclick: move |_| active_view.set(ActiveView::Projects),
+                                                    Icon { d: ICON_FOLDER, class: "dk-ic-sm" }
+                                                    "Proyectos y CLI"
+                                                }
+                                            }
                                             button {
                                                 class: "dk-btn dk-btn-primary",
                                                 disabled: is_loading,
-                                                onclick: move |_| run_probe(Some("Datos sincronizados con Kyō Web.")),
-                                                Icon { d: ICON_REFRESH, class: if is_loading { "dk-ic animate-spin" } else { "dk-ic" } }
-                                                if is_loading { "Sincronizando..." } else { "Sincronizar datos ahora" }
+                                                onclick: move |_| run_probe(Some("Espacios, bóvedas y barra lateral sincronizados con Kyō Web.")),
+                                                Icon { d: ICON_REFRESH, class: if is_loading { "dk-ic-sm animate-spin" } else { "dk-ic-sm" } }
+                                                if is_loading { "Sincronizando..." } else { "Sincronizar" }
                                             }
-                                            button {
-                                                class: "dk-btn dk-btn-secondary",
-                                                onclick: move |_| active_view.set(ActiveView::Projects),
-                                                "Proyectos & CLI"
-                                                Icon { d: ICON_FOLDER }
-                                            }
-                                            button {
-                                                class: "dk-btn dk-btn-secondary",
-                                                onclick: move |_| active_view.set(ActiveView::Chat),
-                                                "Ir al Chat de Kyō"
-                                                Icon { d: ICON_ARROW_RIGHT }
-                                            }
+                                        }
+                                    }
+
+                                    dl {
+                                        class: "pc-stats",
+                                        div { class: "pc-stat",
+                                            dt { "Espacios" }
+                                            dd { class: "pc-stat-value", "{spaces_total}" }
+                                            dd { class: "pc-stat-note", "en Kyō Web" }
+                                        }
+                                        div { class: "pc-stat",
+                                            dt { "Bóvedas" }
+                                            dd { class: "pc-stat-value", "{vaults_total}" }
+                                            dd { class: "pc-stat-note", "en Kyō Web" }
+                                        }
+                                        div { class: "pc-stat",
+                                            dt { "Latencia" }
+                                            dd { class: "pc-stat-value", "{latency_ms}" span { class: "pc-stat-unit", "ms" } }
+                                            dd { class: "pc-stat-note", span { class: "{lat_dot}" } "{lat_label}" }
+                                        }
+                                        div { class: "pc-stat",
+                                            dt { "Última sincronización" }
+                                            dd { class: "pc-stat-value", "{last_checked}" }
+                                            dd { class: "pc-stat-note", title: "{host}", "{host}" }
                                         }
                                     }
                                 }
@@ -897,7 +900,7 @@ pub fn Dashboard() -> Element {
                                         div {
                                             class: "dk-hero-text",
                                             h2 { class: "dk-hero-name", "Comprobando conexión con Kyō Web..." }
-                                            p { class: "dk-muted", "Verificando el Token Key y midiendo la latencia de los servicios." }
+                                            p { class: "dk-muted", "Verificando tu sesión y midiendo la latencia." }
                                         }
                                     }
                                 }
@@ -938,24 +941,8 @@ pub fn Dashboard() -> Element {
                                     }
                                 }
                             },
-                            ConnectionStatus::Disconnected => rsx! {
-                                section {
-                                    class: "dk-hero dk-hero-off",
-                                    div {
-                                        class: "dk-hero-identity",
-                                        div { class: "dk-hero-icon dk-tone-off", Icon { d: ICON_WIFI_OFF, class: "dk-ic-lg" } }
-                                        div {
-                                            class: "dk-hero-text",
-                                            div {
-                                                class: "dk-hero-title-row",
-                                                h2 { class: "dk-hero-name", "Conecta tu escritorio con Kyō Web" }
-                                                span { class: "dk-chip dk-chip-mono", "OFFLINE" }
-                                            }
-                                            p { class: "dk-muted", "Vincula tu cuenta para abrir tus Espacios de Trabajo y Bóvedas de la nube directamente en esta aplicación." }
-                                        }
-                                    }
-                                }
-                            },
+                            // Sin banner: la tarjeta de acceso ya ocupa el primer plano.
+                            ConnectionStatus::Disconnected => rsx! {},
                         }
                     }
 
@@ -968,7 +955,7 @@ pub fn Dashboard() -> Element {
                     }
 
                     // ════════════════════════════════════════════════════════
-                    // 2. BENTO GRID (1.7fr | 1fr)
+                    // 2. CONTENIDO (1.7fr | 1fr)
                     // ════════════════════════════════════════════════════════
                     {
                         if let ConnectionStatus::Connected { account, .. } = &status_snapshot {
@@ -987,7 +974,7 @@ pub fn Dashboard() -> Element {
                             let has_vault = shown_vault.is_some();
                             let spaces_total = acc.spaces_count.unwrap_or(acc.spaces.len());
                             let vaults_total = acc.vaults_count.unwrap_or(acc.vaults.len());
-                            let space_preview: Vec<CloudResource> = acc.spaces.iter().take(4).cloned().collect();
+                            let space_preview: Vec<CloudResource> = acc.spaces.iter().take(6).cloned().collect();
                             let extra_spaces = spaces_total.saturating_sub(space_preview.len());
                             let vault_list = acc.vaults.clone();
                             let explorer_open = *show_vault_explorer.read();
@@ -997,55 +984,45 @@ pub fn Dashboard() -> Element {
                                 div {
                                     class: "dk-bento",
 
-                                    // ── Columna izquierda: Recursos de Kyō Web ──
-                                    section {
-                                        class: "dk-card dk-col-main",
-                                        div {
-                                            class: "dk-card-head",
-                                            div { class: "dk-card-head-icon dk-tone-accent", Icon { d: ICON_CLOUD } }
-                                            div {
-                                                class: "dk-card-head-text",
-                                                h3 { "Recursos Sincronizados desde Kyō Web" }
-                                                p { class: "dk-muted", "Tus espacios y bóvedas de la nube, listos para usarse en el escritorio." }
-                                            }
-                                            button {
-                                                class: "dk-btn dk-btn-ghost",
-                                                onclick: move |_| open_in_browser(KYO_WEB_URL),
-                                                "Abrir Kyō Web"
-                                                Icon { d: ICON_EXTERNAL, class: "dk-ic-sm" }
-                                            }
-                                        }
+                                    // ── Columna izquierda: bóveda activa y espacios ──
+                                    div {
+                                        class: "pc-col",
 
-                                        // Bóveda principal destacada
-                                        div {
-                                            class: "dk-vault",
+                                        section {
+                                            class: "dk-card",
                                             div {
-                                                class: "dk-vault-main",
-                                                div { class: "dk-vault-icon", Icon { d: ICON_VAULT, class: "dk-ic-lg" } }
+                                                class: "pc-vault",
+                                                div { class: "pc-vault-icon", Icon { d: ICON_VAULT, class: "dk-ic-lg" } }
                                                 div {
-                                                    class: "dk-vault-text",
-                                                    span { class: "dk-eyebrow", "{vault_label}" }
-                                                    h4 { class: "dk-vault-name", "{vault_name}" }
-                                                    if has_vault {
-                                                        span { class: "dk-sync-badge", span { class: "dk-dot dk-dot-ok animate-pulse" } "Sincronizada en tiempo real" }
+                                                    class: "pc-vault-text",
+                                                    span { class: "pc-sub", "{vault_label}" }
+                                                    h3 { class: "pc-vault-name", title: "{vault_name}", "{vault_name}" }
+                                                }
+                                                if has_vault {
+                                                    button {
+                                                        class: "dk-btn dk-btn-ghost dk-btn-sm",
+                                                        "aria-expanded": "{explorer_open}",
+                                                        onclick: move |_| show_vault_explorer.set(!explorer_open),
+                                                        if explorer_open { "Ocultar lista" } else { "Cambiar ({vaults_total})" }
+                                                        Icon { d: ICON_CHEVRON, class: if explorer_open { "dk-ic-xs dk-chevron is-open" } else { "dk-ic-xs dk-chevron" } }
                                                     }
                                                 }
                                             }
                                             if has_vault {
                                                 div {
-                                                    class: "dk-vault-actions",
+                                                    class: "pc-vault-actions",
                                                     {
                                                         let target = shown_vault.clone();
                                                         rsx! {
                                                             button {
-                                                                class: "dk-btn dk-btn-primary",
+                                                                class: "dk-btn dk-btn-secondary",
                                                                 title: "Explorar archivos, carpetas y contenido de esta bóveda en el escritorio",
                                                                 onclick: move |_| {
                                                                     active_context.set(target.clone());
                                                                     active_view.set(ActiveView::Vault);
                                                                 },
-                                                                Icon { d: ICON_FOLDER }
-                                                                "Ver contenido de Bóveda"
+                                                                Icon { d: ICON_FOLDER, class: "dk-ic-sm" }
+                                                                "Ver contenido"
                                                             }
                                                         }
                                                     }
@@ -1060,27 +1037,17 @@ pub fn Dashboard() -> Element {
                                                                     }
                                                                     active_view.set(ActiveView::Chat);
                                                                 },
-                                                                Icon { d: ICON_CHAT }
-                                                                "Usar en Nuevo Chat"
+                                                                Icon { d: ICON_CHAT, class: "dk-ic-sm" }
+                                                                "Usar en un chat"
                                                             }
                                                         }
-                                                    }
-                                                    button {
-                                                        class: if explorer_open { "dk-btn dk-btn-ghost is-active" } else { "dk-btn dk-btn-ghost" },
-                                                        onclick: move |_| {
-                                                            let cur = *show_vault_explorer.read();
-                                                            show_vault_explorer.set(!cur);
-                                                        },
-                                                        Icon { d: ICON_VAULT, class: "dk-ic-sm" }
-                                                        if explorer_open { "Ocultar lista" } else { "Cambiar bóveda ({vaults_total})" }
                                                     }
                                                 }
                                             }
 
                                             if explorer_open {
                                                 div {
-                                                    class: "dk-vault-explorer animate-fade-in",
-                                                    div { class: "dk-explorer-title", "Bóvedas en tu cuenta ({vaults_total})" }
+                                                    class: "pc-list animate-fade-in",
                                                     if vault_list.is_empty() {
                                                         p { class: "dk-muted", "El servidor no devolvió bóvedas para esta cuenta." }
                                                     }
@@ -1092,12 +1059,13 @@ pub fn Dashboard() -> Element {
                                                             rsx! {
                                                                 div {
                                                                     key: "{v.id}",
-                                                                    class: if is_current { "dk-explorer-row is-current" } else { "dk-explorer-row" },
-                                                                    span { class: "dk-explorer-name", Icon { d: ICON_VAULT, class: "dk-ic-sm" } "{v.name}" }
+                                                                    class: if is_current { "pc-row is-current" } else { "pc-row" },
+                                                                    Icon { d: ICON_VAULT, class: "dk-ic-sm" }
+                                                                    span { class: "pc-row-name", title: "{v.name}", "{v.name}" }
                                                                     div {
                                                                         class: "flex items-center gap-1.5",
                                                                         if is_current {
-                                                                            span { class: "dk-chip dk-chip-ok", "Activa" }
+                                                                            span { class: "pc-row-state", Icon { d: ICON_CHECK, class: "dk-ic-xs" } "Activa" }
                                                                         } else {
                                                                             button {
                                                                                 class: "dk-btn dk-btn-ghost dk-btn-xs",
@@ -1124,63 +1092,52 @@ pub fn Dashboard() -> Element {
                                             }
                                         }
 
-                                        // Resumen de espacios y bóvedas en la nube
-                                        div {
-                                            class: "dk-res-grid",
+                                        section {
+                                            class: "dk-card",
                                             div {
-                                                class: "dk-res-tile",
-                                                div { class: "dk-res-head",
-                                                    span { class: "dk-res-icon dk-tone-accent", Icon { d: ICON_FOLDER } }
-                                                    span { class: "dk-eyebrow", "Espacios de trabajo" }
+                                                class: "pc-card-head",
+                                                div {
+                                                    class: "pc-card-title",
+                                                    h3 { "Espacios de trabajo" }
+                                                    if !space_preview.is_empty() {
+                                                        p { class: "pc-sub", "Elige uno para iniciar un chat con su contexto." }
+                                                    }
                                                 }
-                                                div { class: "dk-res-value", "{spaces_total}" }
-                                                div { class: "dk-muted", "en la nube" }
-                                                if !space_preview.is_empty() {
-                                                    div {
-                                                        class: "dk-res-chips",
-                                                        for s in space_preview.iter() {
-                                                            {
-                                                                let pick = s.clone();
-                                                                rsx! {
-                                                                    button {
-                                                                        key: "{s.id}",
-                                                                        class: "dk-res-chip",
-                                                                        title: "Iniciar chat con este espacio",
-                                                                        onclick: move |_| {
-                                                                            chats.start((&pick).into());
-                                                                            active_view.set(ActiveView::Chat);
-                                                                        },
-                                                                        "{s.name}"
-                                                                    }
+                                                button {
+                                                    class: "dk-btn dk-btn-ghost dk-btn-sm",
+                                                    onclick: move |_| open_in_browser(KYO_WEB_URL),
+                                                    "Abrir Kyō Web"
+                                                    Icon { d: ICON_EXTERNAL, class: "dk-ic-xs" }
+                                                }
+                                            }
+                                            if space_preview.is_empty() {
+                                                p { class: "pc-empty", "Aún no hay espacios en tu cuenta. Crea uno en Kyō Web y sincroniza." }
+                                            } else {
+                                                div {
+                                                    class: "pc-list",
+                                                    for s in space_preview.iter() {
+                                                        {
+                                                            let pick = s.clone();
+                                                            rsx! {
+                                                                button {
+                                                                    key: "{s.id}",
+                                                                    class: "pc-row pc-row-btn",
+                                                                    title: "Iniciar chat con {s.name}",
+                                                                    onclick: move |_| {
+                                                                        chats.start((&pick).into());
+                                                                        active_view.set(ActiveView::Chat);
+                                                                    },
+                                                                    Icon { d: ICON_FOLDER, class: "dk-ic-sm" }
+                                                                    span { class: "pc-row-name", "{s.name}" }
+                                                                    span { class: "pc-row-hint", "Nuevo chat" Icon { d: ICON_ARROW_RIGHT, class: "dk-ic-xs" } }
                                                                 }
                                                             }
                                                         }
-                                                        if extra_spaces > 0 {
-                                                            span { class: "dk-res-chip dk-res-chip-more", "+{extra_spaces}" }
-                                                        }
                                                     }
                                                 }
-                                            }
-                                            div {
-                                                class: "dk-res-tile",
-                                                div { class: "dk-res-head",
-                                                    span { class: "dk-res-icon dk-tone-ok", Icon { d: ICON_VAULT } }
-                                                    span { class: "dk-eyebrow", "Bóvedas" }
+                                                if extra_spaces > 0 {
+                                                    p { class: "pc-more", "y {extra_spaces} más en Kyō Web" }
                                                 }
-                                                div { class: "dk-res-value", "{vaults_total}" }
-                                                div { class: "dk-muted", "en servidor" }
-                                            }
-                                        }
-
-                                        div {
-                                            class: "dk-res-footer",
-                                            p { class: "dk-muted", "Tus espacios de la nube aparecen en la barra lateral para iniciar chats con su contexto." }
-                                            button {
-                                                class: "dk-btn dk-btn-secondary",
-                                                disabled: is_loading,
-                                                onclick: move |_| run_probe(Some("Barra lateral sincronizada con tus espacios de Kyō Web.")),
-                                                Icon { d: ICON_SIDEBAR, class: if is_loading { "dk-ic animate-spin" } else { "dk-ic" } }
-                                                "Sincronizar con barra lateral"
                                             }
                                         }
                                     }
@@ -1194,12 +1151,13 @@ pub fn Dashboard() -> Element {
                                             class: "dk-card dk-accordion",
                                             button {
                                                 class: "dk-accordion-head",
+                                                "aria-expanded": "{creds_open}",
                                                 onclick: move |_| {
                                                     let cur = *show_credentials.read();
                                                     show_credentials.set(!cur);
                                                 },
-                                                span { class: "dk-card-head-icon dk-tone-accent", Icon { d: ICON_KEY } }
-                                                span { class: "dk-accordion-title", "Configuración de Credenciales y Servidor (Token JWT)" }
+                                                Icon { d: ICON_KEY, class: "dk-ic-sm" }
+                                                span { class: "dk-accordion-title", "Credenciales y servidor" }
                                                 Icon { d: ICON_CHEVRON, class: if creds_open { "dk-ic-sm dk-chevron is-open" } else { "dk-ic-sm dk-chevron" } }
                                             }
                                             if creds_open {
@@ -1243,15 +1201,11 @@ pub fn Dashboard() -> Element {
                                     class: "dk-bento",
 
                                     section {
-                                        class: "dk-card dk-col-main",
+                                        class: "dk-card pc-login",
                                         div {
-                                            class: "dk-card-head",
-                                            div { class: "dk-card-head-icon dk-tone-accent", Icon { d: ICON_KEY } }
-                                            div {
-                                                class: "dk-card-head-text",
-                                                h3 { "Iniciar sesión en Kyō" }
-                                                p { class: "dk-muted", "Conecta tu cuenta mediante el navegador (OAuth 2.1 + PKCE con renovación automática) o pega un token manual." }
-                                            }
+                                            class: "pc-login-text",
+                                            h2 { class: "pc-name", "Conecta tu escritorio con Kyō Web" }
+                                            p { class: "dk-body", "Inicia sesión en el navegador y la sesión se renovará sola. También puedes pegar un token manual." }
                                         }
 
                                         div {
@@ -1261,7 +1215,7 @@ pub fn Dashboard() -> Element {
                                                 disabled: logging_in || is_loading,
                                                 onclick: move |_| handle_oauth_login(),
                                                 Icon { d: if logging_in { ICON_REFRESH } else { ICON_EXTERNAL }, class: if logging_in { "dk-ic animate-spin" } else { "dk-ic" } }
-                                                if logging_in { "Esperando autorización en navegador..." } else { "Iniciar sesión con Kyō (Navegador)" }
+                                                if logging_in { "Esperando autorización en el navegador..." } else { "Iniciar sesión con Kyō" }
                                             }
                                             button {
                                                 class: "dk-btn dk-btn-ghost",
@@ -1269,7 +1223,7 @@ pub fn Dashboard() -> Element {
                                                     let cur = *show_manual_token_box.read();
                                                     show_manual_token_box.set(!cur);
                                                 },
-                                                if manual_open { "Ocultar token manual" } else { "Usar token manual (kyo_mcp_ / kyo_link_)" }
+                                                if manual_open { "Ocultar token manual" } else { "Usar token manual" }
                                             }
                                         }
 
@@ -1285,7 +1239,7 @@ pub fn Dashboard() -> Element {
 
                                         if manual_open {
                                             div {
-                                                class: "space-y-4 pt-3 border-t border-zinc-800/80",
+                                                class: "pc-manual",
                                                 CredentialFields {
                                                     token_input,
                                                     server_url_input,
@@ -1319,14 +1273,7 @@ pub fn Dashboard() -> Element {
                                         class: "dk-col-side",
                                         section {
                                             class: "dk-card",
-                                            div {
-                                                class: "dk-card-head",
-                                                div { class: "dk-card-head-icon dk-tone-ok", Icon { d: ICON_CLOUD } }
-                                                div {
-                                                    class: "dk-card-head-text",
-                                                    h3 { "Al conectar podrás" }
-                                                }
-                                            }
+                                            h3 { class: "pc-side-title", "Al conectar podrás" }
                                             ul {
                                                 class: "dk-benefits",
                                                 li { Icon { d: ICON_FOLDER, class: "dk-ic-sm" } "Ver tus Espacios de Trabajo de la nube en la barra lateral." }
@@ -1353,28 +1300,20 @@ fn DiagnosticsCard(server_url: String) -> Element {
     rsx! {
         section {
             class: "dk-card",
-            div {
-                class: "dk-card-head",
-                div { class: "dk-card-head-icon dk-tone-info", Icon { d: ICON_SHIELD } }
-                div {
-                    class: "dk-card-head-text",
-                    h3 { "Diagnóstico del Entorno" }
-                    p { class: "dk-muted", "Conexión local, almacenamiento y transporte" }
-                }
-            }
+            h3 { class: "pc-side-title", "Conexión" }
             dl {
-                class: "dk-diag",
+                class: "dk-diag pc-diag",
                 div { class: "dk-diag-row",
-                    dt { "Endpoint API" }
+                    dt { "API" }
                     dd { class: "dk-mono", title: "{endpoint}", "{endpoint}" }
                 }
                 div { class: "dk-diag-row",
-                    dt { "Persistencia Local" }
+                    dt { "Sesión guardada en" }
                     dd { class: "dk-mono", "%APPDATA%/kyo/session.json" }
                 }
                 div { class: "dk-diag-row",
                     dt { "Seguridad" }
-                    dd { span { class: "dk-chip dk-chip-ok", Icon { d: ICON_LOCK, class: "dk-ic-xs" } "DPAPI · TLS 1.3 · HTTP/2 Pool" } }
+                    dd { "DPAPI · TLS 1.3 · HTTP/2" }
                 }
             }
         }
