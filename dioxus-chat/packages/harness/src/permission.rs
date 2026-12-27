@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Risk {
@@ -14,7 +15,8 @@ pub enum Risk {
     Write,
     /// Ejecuta comandos o cambia datos fuera del equipo.
     Execute,
-    /// Toca secretos o archivos que pueden ejecutar código (`.env`, `.git`, …).
+    /// Toca secretos o archivos que pueden ejecutar código (`.env`, `.git`, …), o hace algo con
+    /// consecuencias: comprar, enviar, borrar en bloque… Ningún modo lo hace sin preguntar.
     Sensitive,
 }
 
@@ -28,11 +30,35 @@ pub enum PermissionMode {
     Ask,
     /// Escribe archivos normales sin preguntar; sigue preguntando por comandos.
     AcceptEdits,
+    /// Trabaja sin preguntar: un revisor decide sobre lo que se ejecuta. Lo sensible se sigue preguntando.
+    Auto,
+}
+
+/// Modo compartido entre el agente y la interfaz: cambiarlo vale desde la siguiente acción, aunque el
+/// agente ya esté trabajando.
+#[derive(Clone, Debug, Default)]
+pub struct ModeSwitch(Arc<Mutex<PermissionMode>>);
+
+impl ModeSwitch {
+    pub fn get(&self) -> PermissionMode {
+        *self.0.lock().unwrap()
+    }
+    pub fn set(&self, mode: PermissionMode) {
+        *self.0.lock().unwrap() = mode;
+    }
+}
+
+impl From<PermissionMode> for ModeSwitch {
+    fn from(mode: PermissionMode) -> Self {
+        Self(Arc::new(Mutex::new(mode)))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
     Allow,
+    /// Lo decide el revisor automático.
+    Review,
     Ask,
     Deny,
 }
@@ -40,6 +66,8 @@ pub enum Verdict {
 pub fn evaluate(mode: PermissionMode, risk: Risk) -> Verdict {
     match (mode, risk) {
         (_, Risk::Read) => Verdict::Allow,
+        (PermissionMode::Auto, Risk::ReadPrivate | Risk::Write) => Verdict::Allow,
+        (PermissionMode::Auto, Risk::Execute) => Verdict::Review,
         (_, Risk::ReadPrivate) => Verdict::Ask,
         (PermissionMode::Plan, _) => Verdict::Deny,
         (PermissionMode::AcceptEdits, Risk::Write) => Verdict::Allow,
@@ -57,6 +85,8 @@ pub struct ApprovalRequest {
     pub input: Value,
     /// Qué abarca «permitir en esta sesión», legible para una persona.
     pub grant_covers: String,
+    /// Por qué se pregunta en modo automático, si fue por la revisión.
+    pub reason: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,7 +109,7 @@ mod tests {
     #[test]
     fn modes() {
         use PermissionMode::*;
-        for mode in [Plan, Ask, AcceptEdits] {
+        for mode in [Plan, Ask, AcceptEdits, Auto] {
             assert_eq!(evaluate(mode, Risk::Read), Verdict::Allow);
         }
         for risk in [Risk::Write, Risk::Execute, Risk::Sensitive] {
@@ -91,5 +121,9 @@ mod tests {
         assert_eq!(evaluate(AcceptEdits, Risk::Write), Verdict::Allow);
         assert_eq!(evaluate(AcceptEdits, Risk::Execute), Verdict::Ask);
         assert_eq!(evaluate(AcceptEdits, Risk::Sensitive), Verdict::Ask);
+        assert_eq!(evaluate(Auto, Risk::ReadPrivate), Verdict::Allow);
+        assert_eq!(evaluate(Auto, Risk::Write), Verdict::Allow);
+        assert_eq!(evaluate(Auto, Risk::Execute), Verdict::Review);
+        assert_eq!(evaluate(Auto, Risk::Sensitive), Verdict::Ask);
     }
 }

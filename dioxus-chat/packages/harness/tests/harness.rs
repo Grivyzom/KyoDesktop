@@ -80,7 +80,7 @@ fn rig(dir: &TempDir, mode: PermissionMode, decision: Decision, script: Vec<(Tur
         approver.clone(),
         ToolContext::new(Workspace::open(&dir.0).unwrap()),
         Session::in_memory("s"),
-        AgentOptions { mode, ..Default::default() },
+        AgentOptions { mode: mode.into(), ..Default::default() },
     );
     Rig { agent, approver }
 }
@@ -510,7 +510,7 @@ async fn sign_in_run(dir: &TempDir, mode: PermissionMode, accept: bool, calls: V
         approver.clone(),
         ToolContext::new(Workspace::open(&dir.0).unwrap()),
         Session::create(&dir.0.join("sesiones"), "w", ProviderKind::Claude, "m", "s".into()),
-        AgentOptions { mode, ..Default::default() },
+        AgentOptions { mode: mode.into(), ..Default::default() },
     );
     let events = Arc::new(Mutex::new(Vec::new()));
     let sink = events.clone();
@@ -717,4 +717,89 @@ async fn opening_a_program_returns_at_once() {
     r.run().await;
     assert!(r.results()[0].0.contains("abierto"));
     assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
+}
+
+fn says(text: &str) -> (TurnStop, Vec<Block>) {
+    (TurnStop::EndTurn, vec![Block::Text { text: text.into() }])
+}
+fn runs(command: &str) -> (TurnStop, Vec<Block>) {
+    (TurnStop::ToolUse, vec![call("1", "run_command", json!({ "command": command }))])
+}
+
+/// En automático no se pregunta por lo que el revisor permite, y lo bloqueado no se ejecuta.
+#[tokio::test]
+async fn auto_mode_follows_the_reviewer() {
+    let dir = TempDir::new();
+    let write = (TurnStop::ToolUse, vec![call("0", "write_file", json!({ "path": "n.txt", "content": "x" }))]);
+    let mut r = rig(&dir, PermissionMode::Auto, Decision::Deny, vec![
+        write,
+        runs("echo uno"),
+        says("PERMITIR"),
+        runs("echo dos"),
+        says("BLOQUEAR\nNo lo pidió"),
+        done(),
+    ]);
+    assert_eq!(r.run().await, StopCause::Done);
+    let res = r.results();
+    assert_eq!(r.asked(), 0);
+    assert_eq!(dir.read("n.txt"), "x");
+    assert!(!res[1].1 && res[1].0.contains("uno"), "{}", res[1].0);
+    assert!(res[2].1 && res[2].0.contains("No lo pidió") && !res[2].0.contains("código de salida"), "{}", res[2].0);
+}
+
+/// Lo delicado y lo que no se pudo revisar lo decide el usuario; también cuando se acumulan bloqueos.
+#[tokio::test]
+async fn auto_mode_falls_back_to_the_user() {
+    let dir = TempDir::new();
+    let mut r = rig(&dir, PermissionMode::Auto, Decision::Deny, vec![
+        runs("rm -r carpeta"),
+        runs("echo confuso"),
+        says("Quizá se pueda PERMITIR"),
+        done(),
+    ]);
+    r.run().await;
+    assert_eq!(r.asked(), 2);
+    assert!(r.results().iter().all(|r| r.1));
+
+    let block = || says("BLOQUEAR\nno");
+    let mut r = rig(&dir, PermissionMode::Auto, Decision::Allow, vec![
+        runs("echo 1"), block(),
+        runs("echo 2"), block(),
+        runs("echo 3"), block(),
+        runs("echo 4"), block(),
+        done(),
+    ]);
+    r.run().await;
+    // La tercera la aprueba el usuario y la cuenta vuelve a empezar.
+    assert_eq!(r.asked(), 1);
+    assert_eq!(r.results().iter().map(|r| r.1).collect::<Vec<_>>(), [true, true, false, true]);
+}
+
+/// Cambiar de modo vale para el agente que ya está en marcha.
+#[tokio::test]
+async fn mode_changes_while_running() {
+    struct Switches(ModeSwitch, AtomicU32);
+    #[async_trait]
+    impl Approver for Switches {
+        async fn approve(&self, _: ApprovalRequest) -> Decision {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            self.0.set(PermissionMode::AcceptEdits);
+            Decision::Allow
+        }
+    }
+    let dir = TempDir::new();
+    let write = |p: &str| (TurnStop::ToolUse, vec![call("1", "write_file", json!({ "path": p, "content": "x" }))]);
+    let mode = ModeSwitch::from(PermissionMode::Ask);
+    let approver = Arc::new(Switches(mode.clone(), AtomicU32::new(0)));
+    let mut agent = Agent::new(
+        Arc::new(Script(Mutex::new(vec![write("a.txt"), write("b.txt"), done()]))),
+        ToolRegistry::local(),
+        approver.clone(),
+        ToolContext::new(Workspace::open(&dir.0).unwrap()),
+        Session::in_memory("s"),
+        AgentOptions { mode, ..Default::default() },
+    );
+    agent.run("escribe", Arc::new(|_| {}), CancellationToken::new()).await.unwrap();
+    assert_eq!(approver.1.load(Ordering::Relaxed), 1);
+    assert_eq!(dir.read("a.txt") + &dir.read("b.txt"), "xx");
 }

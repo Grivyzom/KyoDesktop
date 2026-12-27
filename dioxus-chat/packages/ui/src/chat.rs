@@ -467,6 +467,13 @@ fn ChatPane(chat: OpenChat) -> Element {
 
             crate::chat_agent::ChatPrompts { agent }
 
+            // La IA de Kyō no usa herramientas del equipo: no hay nada que permitir.
+            if crate::ai_providers::chat_choice().is_some() {
+                div { class: "ch-mode",
+                    div { class: "ch-column", crate::permission_mode::ModeBar { control: agent.mode } }
+                }
+            }
+
             // Bottom Dock: Sticky Input & Control Area
             ChatInput {
                 input_text,
@@ -492,11 +499,11 @@ fn intro(link: &ChatLink) -> String {
     let name = link.name();
     match (crate::ai_providers::chat_choice(), link) {
         (Some(m), ChatLink::General) => format!(
-            "Hablas con {m}, con tu API key. Puede buscar en internet y, con tu permiso, usar tu equipo. Para que \
+            "Hablas con {m}, con tu API key. Puede buscar en internet y usar tu equipo; abajo eliges qué hace sin preguntar. Para que \
              trabaje sobre un proyecto, un espacio o una bóveda, elígelo arriba."
         ),
         (Some(m), ChatLink::Project { root, .. }) => format!(
-            "Chat sobre el proyecto {name}. {m} puede leer {root} y te pide permiso para cambiar algo o ejecutar comandos."
+            "Chat sobre el proyecto {name}. {m} puede leer {root}; abajo eliges qué más hace sin preguntar."
         ),
         (Some(m), _) => format!(
             "Chat sobre {name}. {m} lo consulta con las herramientas de tu cuenta de Kyō; lo que lea se envía a ese proveedor."

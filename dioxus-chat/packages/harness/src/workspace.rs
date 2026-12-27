@@ -8,10 +8,15 @@ pub struct Workspace {
 }
 
 /// Carpetas cuyo contenido son secretos o puede acabar ejecutándose.
-const SENSITIVE_DIRS: [&str; 8] =
-    [".git", ".kyo", ".claude", ".ssh", ".aws", ".vscode", ".github", "appdata"];
+const SENSITIVE_DIRS: [&str; 11] = [
+    ".git", ".kyo", ".claude", ".ssh", ".aws", ".vscode", ".github", ".husky", "appdata", "windowspowershell",
+    "powershell",
+];
 const SENSITIVE_EXT: [&str; 5] = ["pem", "key", "pfx", "p12", "kdbx"];
-const SENSITIVE_FILES: [&str; 5] = [".mcp.json", ".npmrc", ".netrc", "id_rsa", "id_ed25519"];
+const SENSITIVE_FILES: [&str; 11] = [
+    ".mcp.json", ".npmrc", ".netrc", "id_rsa", "id_ed25519", ".gitconfig", ".bashrc", ".bash_profile", ".profile",
+    ".zshrc", ".zprofile",
+];
 
 impl Workspace {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, String> {
@@ -154,7 +159,7 @@ pub(crate) mod tests {
     fn flags_sensitive_files() {
         let dir = TempDir::new();
         let ws = Workspace::open(&dir.0).unwrap();
-        for p in [".env", ".ENV.local", "a/.git/hooks/pre-commit", "certs/x.pem", ".mcp.json"] {
+        for p in [".env", ".ENV.local", "a/.git/hooks/pre-commit", "certs/x.pem", ".mcp.json", "Documents/WindowsPowerShell/profile.ps1"] {
             assert!(ws.is_sensitive(&ws.resolve(p).unwrap()), "{p}");
         }
         for p in ["src/main.rs", "environment.md", ".gitignore"] {

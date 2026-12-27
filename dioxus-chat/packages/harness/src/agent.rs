@@ -1,8 +1,9 @@
 //! Bucle del agente.
 
 use crate::message::{Block, Message};
-use crate::permission::{evaluate, ApprovalRequest, Approver, Decision, PermissionMode, Risk, Verdict};
+use crate::permission::{evaluate, ApprovalRequest, Approver, Decision, ModeSwitch, Risk, Verdict};
 use crate::provider::{Provider, ProviderError, StreamChunk, TurnRequest, TurnStop, Usage};
+use crate::review::{review, Action, Review};
 use crate::session::Session;
 use crate::tools::{ToolContext, ToolOutput, ToolRegistry, ToolSpec};
 use serde_json::Value;
@@ -12,14 +13,14 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug)]
 pub struct AgentOptions {
-    pub mode: PermissionMode,
+    pub mode: ModeSwitch,
     /// Llamadas al modelo por mensaje del usuario: freno contra bucles sin fin.
     pub max_turns: usize,
 }
 
 impl Default for AgentOptions {
     fn default() -> Self {
-        Self { mode: PermissionMode::default(), max_turns: 100 }
+        Self { mode: ModeSwitch::default(), max_turns: 100 }
     }
 }
 
@@ -62,7 +63,27 @@ pub struct Agent {
     context: ToolContext,
     session: Session,
     session_grants: HashSet<String>,
+    blocks: Blocks,
     pub options: AgentOptions,
+}
+
+const PLAN_BLOCKED: &str = "Bloqueada: el modo Plan solo permite leer. Describe el cambio en vez de hacerlo.";
+
+/// Lo que ha bloqueado el revisor. Si se acumula, o el agente insiste o el revisor se equivoca: decide el usuario.
+#[derive(Default)]
+struct Blocks {
+    in_a_row: u32,
+    total: u32,
+}
+
+impl Blocks {
+    fn add(&mut self) {
+        self.in_a_row += 1;
+        self.total += 1;
+    }
+    fn too_many(&self) -> bool {
+        self.in_a_row >= 3 || self.total >= 20
+    }
 }
 
 struct Call {
@@ -83,7 +104,7 @@ impl Agent {
         options: AgentOptions,
     ) -> Self {
         let specs = tools.specs();
-        Self { provider, tools, specs, approver, context, session, session_grants: HashSet::new(), options }
+        Self { provider, tools, specs, approver, context, session, session_grants: HashSet::new(), blocks: Blocks::default(), options }
     }
 
     pub fn session(&self) -> &Session {
@@ -102,6 +123,7 @@ impl Agent {
         cancel: CancellationToken,
     ) -> Result<StopCause, AgentError> {
         self.push(Message::user(prompt))?;
+        self.blocks = Blocks::default();
 
         for _ in 0..self.options.max_turns {
             let sink = events.clone();
@@ -170,17 +192,19 @@ impl Agent {
 
     /// Devuelve siempre un resultado por llamada, en el mismo orden.
     async fn run_tools(&mut self, calls: Vec<Call>, events: &EventSink, cancel: &CancellationToken) -> Vec<Block> {
+        let mode = self.options.mode.get();
         let all_read = calls.iter().all(|c| {
-            self.tools
-                .get(&c.name)
-                .is_some_and(|t| t.risk(&c.input, &self.context) == Risk::Read)
+            self.tools.get(&c.name).is_some_and(|t| {
+                let risk = t.risk(&c.input, &self.context);
+                matches!(risk, Risk::Read | Risk::ReadPrivate) && evaluate(mode, risk) == Verdict::Allow
+            })
         });
         let outputs = if all_read {
             futures_util::future::join_all(calls.iter().map(|c| self.execute(c, events, cancel))).await
         } else {
             let mut out = Vec::with_capacity(calls.len());
             for call in &calls {
-                let result = match self.authorize(call, cancel).await {
+                let result = match self.authorize(call, events, cancel).await {
                     Ok(()) => self.execute(call, events, cancel).await,
                     Err(reason) => {
                         self.announce(call, events);
@@ -198,21 +222,60 @@ impl Agent {
             .collect()
     }
 
-    async fn authorize(&mut self, call: &Call, cancel: &CancellationToken) -> Result<(), String> {
+    async fn authorize(&mut self, call: &Call, events: &EventSink, cancel: &CancellationToken) -> Result<(), String> {
         // Una herramienta desconocida no tiene efectos: `execute` devuelve el error.
         let Some(tool) = self.tools.get(&call.name) else { return Ok(()) };
         let risk = tool.risk(&call.input, &self.context);
-        match evaluate(self.options.mode, risk) {
+        let verdict = evaluate(self.options.mode.get(), risk);
+        match verdict {
             Verdict::Allow => return Ok(()),
-            Verdict::Deny => {
-                return Err("Bloqueada: el modo Plan solo permite leer. Describe el cambio en vez de hacerlo.".into())
-            }
-            Verdict::Ask if tool.asks_user() => return Ok(()),
-            Verdict::Ask => {}
+            Verdict::Deny => return Err(PLAN_BLOCKED.into()),
+            Verdict::Ask | Verdict::Review if tool.asks_user() => return Ok(()),
+            Verdict::Ask | Verdict::Review => {}
         }
         let grant = tool.grant_key(&call.input, &self.context);
         if self.session_grants.contains(&grant) {
             return Ok(());
+        }
+        let mut reason = None;
+        if verdict == Verdict::Review {
+            let (spec, summary) = (tool.spec(), tool.summary(&call.input));
+            let action = Action {
+                tool: &call.name,
+                description: &spec.description,
+                summary: &summary,
+                input: &call.input,
+                folder: &self.context.workspace.display_root(),
+            };
+            let (review, usage) = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err("Cancelada por el usuario".into()),
+                r = review(self.provider.as_ref(), action, self.session.messages()) => r,
+            };
+            events(AgentEvent::Usage(usage));
+            match review {
+                // El usuario pudo cambiar de modo mientras tanto.
+                Review::Allow => match evaluate(self.options.mode.get(), risk) {
+                    Verdict::Deny => return Err(PLAN_BLOCKED.into()),
+                    Verdict::Ask => {}
+                    Verdict::Allow | Verdict::Review => {
+                        self.blocks.in_a_row = 0;
+                        return Ok(());
+                    }
+                },
+                Review::Block(why) => {
+                    self.blocks.add();
+                    if !self.blocks.too_many() {
+                        return Err(format!(
+                            "Bloqueada por la revisión del modo automático: {why}\nNo busques otra vía para lo mismo. \
+                             Sigue con lo que no dependa de ello o con una alternativa más segura y, si es \
+                             imprescindible, termina explicando al usuario qué falta y por qué."
+                        ));
+                    }
+                    reason = Some(format!("La revisión automática la bloqueó: {why}"));
+                }
+                Review::Unsure(why) => reason = Some(format!("No se pudo revisar automáticamente: {why}")),
+            }
         }
         let request = ApprovalRequest {
             tool_use_id: call.id.clone(),
@@ -225,12 +288,16 @@ impl Agent {
             } else {
                 tool.grant_covers(&call.input)
             },
+            reason,
         };
         let decision = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err("Cancelada por el usuario".into()),
             d = self.approver.approve(request) => d,
         };
+        if decision != Decision::Deny {
+            self.blocks = Blocks::default();
+        }
         match decision {
             Decision::Allow => Ok(()),
             Decision::AllowForSession => {

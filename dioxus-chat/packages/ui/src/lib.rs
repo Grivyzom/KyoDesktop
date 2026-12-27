@@ -14,6 +14,7 @@ pub use chat::*;
 
 pub mod ai_providers;
 pub mod chat_agent;
+pub mod permission_mode;
 pub mod chats;
 pub use chats::{use_chats, ChatLink, Chats};
 

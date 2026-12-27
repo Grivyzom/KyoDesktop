@@ -6,12 +6,13 @@ use crate::ai_providers::{account, describe_provider, ModelChoice};
 use crate::chat::{Message, MessageStatus, ToolCall};
 use crate::chats::ChatLink;
 use crate::credential_card::CredentialCard;
+use crate::permission_mode::{ModeControl, ModeSlot};
 use dioxus::core::ScopeId;
 use dioxus::prelude::*;
 use kyo_harness::agent::{chat_prompt, ChatScope};
 use kyo_harness::tools::{browser_tools, computer_tools, sources_in, web_search, web_tools, WEB_SEARCH};
 use kyo_harness::{
-    Agent, AgentError, AgentEvent, AgentOptions, CancellationToken, Decision, Message as ModelMessage, ProviderAccount,
+    Agent, AgentError, AgentEvent, AgentOptions, CancellationToken, Decision, Message as ModelMessage, ModeSwitch, ProviderAccount,
     ProviderError, ProviderKind, Session, Source, StopCause, ToolContext, ToolRegistry, Workspace,
 };
 use std::path::PathBuf;
@@ -33,6 +34,7 @@ struct Live {
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct ChatAgent {
+    pub mode: ModeControl,
     live: Signal<Option<Live>>,
     pending: Signal<Option<PendingApproval>>,
     credentials: Signal<Option<PendingCredentials>>,
@@ -42,6 +44,7 @@ impl ChatAgent {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         Self {
+            mode: ModeControl::new(ModeSlot::Chat),
             live: Signal::new_in_scope(None, ScopeId::ROOT),
             pending: Signal::new_in_scope(None, ScopeId::ROOT),
             credentials: Signal::new_in_scope(None, ScopeId::ROOT),
@@ -75,7 +78,7 @@ impl ChatAgent {
         let existing = self.live.write().take();
         let mut live = match existing {
             Some(l) if l.account == account && l.model == choice.model && l.link == link && l.known + 1 == visible => l,
-            _ => connect(&account, &choice.model, &link, &history, true).await?,
+            _ => connect(&account, &choice.model, &link, &history, true, self.mode.switch()).await?,
         };
         let any_model = matches!(account.kind, ProviderKind::Compatible | ProviderKind::NearAi);
         let mut target = Target { id: target_id, messages, new_paragraph: false };
@@ -85,7 +88,7 @@ impl ChatAgent {
             match &result {
                 // Muchos modelos de servidores compatibles (p. ej. Ollama) no admiten herramientas.
                 Err(e) if live.tools && any_model && rejects_tools(e) => {
-                    live = connect(&account, &choice.model, &link, &history, false).await?;
+                    live = connect(&account, &choice.model, &link, &history, false, self.mode.switch()).await?;
                 }
                 _ => break result,
             }
@@ -230,6 +233,7 @@ async fn connect(
     link: &ChatLink,
     history: &[ModelMessage],
     tools: bool,
+    mode: ModeSwitch,
 ) -> Result<Live, String> {
     let provider = account.connect(model).map_err(|e| describe_provider(&e))?;
     let folder = match link {
@@ -275,8 +279,8 @@ async fn connect(
         session.push(message.clone())?;
     }
     let approver = Arc::new(UiApprover(events.clone()));
-    let agent =
-        Agent::new(provider, registry, approver, ToolContext::new(workspace), session, AgentOptions::default());
+    let options = AgentOptions { mode, ..Default::default() };
+    let agent = Agent::new(provider, registry, approver, ToolContext::new(workspace), session, options);
     Ok(Live { agent, events, inbox, account: account.clone(), model: model.into(), link: link.clone(), tools, known: 0 })
 }
 

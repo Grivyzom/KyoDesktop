@@ -6,6 +6,7 @@
 //! - [`tools`]: contrato de herramienta, registro y herramientas locales; [`mcp`] añade las remotas.
 //! - [`credentials`]: datos de acceso que el usuario da a la app sin que los vea el modelo.
 //! - [`permission`]: qué se ejecuta solo y qué necesita el visto bueno del usuario.
+//!   En modo automático decide `review`, un revisor aparte.
 //! - [`session`]: transcripción en disco, solo de adición.
 
 pub mod accounts;
@@ -19,6 +20,7 @@ pub mod message;
 pub mod openai;
 pub mod permission;
 pub mod provider;
+mod review;
 pub mod session;
 pub mod tools;
 pub mod workspace;
@@ -27,7 +29,7 @@ pub use accounts::{ProviderAccount, ProviderKind};
 pub use agent::{Agent, AgentError, AgentEvent, AgentOptions, StopCause};
 pub use credentials::{CredentialKind, CredentialPrompter, CredentialRequest, Credentials, Secret};
 pub use message::{Block, Message, Role};
-pub use permission::{ApprovalRequest, Approver, Decision, PermissionMode, Risk};
+pub use permission::{ApprovalRequest, Approver, Decision, ModeSwitch, PermissionMode, Risk};
 pub use provider::{Provider, ProviderError, SearchAnswer, Source, StreamChunk, TurnReply, TurnRequest, TurnStop, Usage};
 pub use session::{Session, SessionSummary};
 pub use tools::{Tool, ToolContext, ToolOutput, ToolRegistry, ToolSpec};

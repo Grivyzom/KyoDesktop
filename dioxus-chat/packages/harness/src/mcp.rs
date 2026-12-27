@@ -1,7 +1,7 @@
 //! Cliente MCP (Streamable HTTP) que expone las herramientas de un servidor remoto como [`Tool`].
 
 use crate::permission::Risk;
-use crate::tools::{Tool, ToolContext, ToolOutput, ToolSpec};
+use crate::tools::{consequential, Tool, ToolContext, ToolOutput, ToolSpec};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -167,7 +167,12 @@ impl Tool for McpTool {
     }
     /// Solo corre sola si el servidor la declara de solo lectura.
     fn risk(&self, _: &Value, _: &ToolContext) -> Risk {
-        if self.read_only { Risk::Read } else { Risk::Execute }
+        match self.read_only {
+            true => Risk::Read,
+            // Borrar, compartir, publicar…: se pregunta siempre.
+            false if consequential(&self.remote_name) => Risk::Sensitive,
+            false => Risk::Execute,
+        }
     }
     fn summary(&self, _: &Value) -> String {
         format!("Kyō: {}", self.remote_name)

@@ -4,6 +4,7 @@
 
 use crate::ai_providers::{account, agent_choice, describe_provider, ModelChoice, ModelPicker, ModelSlot};
 use crate::credential_card::CredentialCard;
+use crate::permission_mode::{ModeBar, ModeControl, ModeSlot};
 use async_trait::async_trait;
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
@@ -11,7 +12,7 @@ use kyo_harness::mcp::{McpClient, TokenSource};
 use kyo_harness::tools::{browser_tools, computer_tools, sources_in, web_search, web_tools, WEB_SEARCH};
 use kyo_harness::{
     Agent, AgentError, AgentEvent, AgentOptions, ApprovalRequest, Approver, Block, CancellationToken,
-    CredentialPrompter, CredentialRequest, Credentials, Decision, PermissionMode, ProviderError, Risk, Role as MsgRole,
+    CredentialPrompter, CredentialRequest, Credentials, Decision, ModeSwitch, ProviderError, Risk, Role as MsgRole,
     Session, SessionSummary, StopCause, ToolContext,
     ToolRegistry, Usage, Workspace as Folder,
 };
@@ -88,7 +89,7 @@ struct Live {
 #[derive(Clone, Copy)]
 pub struct AgentState {
     folder: Signal<Option<PathBuf>>,
-    mode: Signal<PermissionMode>,
+    mode: ModeControl,
     use_kyo_tools: Signal<bool>,
     items: Signal<Vec<Item>>,
     /// El último elemento de texto todavía está recibiendo contenido.
@@ -109,7 +110,7 @@ impl AgentState {
     pub fn new() -> Self {
         Self {
             folder: Signal::new(last_folder()),
-            mode: Signal::new(PermissionMode::Ask),
+            mode: ModeControl::new(ModeSlot::Agent),
             use_kyo_tools: Signal::new(false),
             items: Signal::new(Vec::new()),
             streaming: Signal::new(false),
@@ -215,14 +216,14 @@ impl AgentState {
         let current = self.model.peek().clone();
         let model = current.unwrap_or_else(agent_choice);
         self.model.set(Some(model.clone()));
-        let mode = *self.mode.peek();
+        let mode = self.mode.switch();
 
         spawn_forever(async move {
             let live = match existing {
                 Some(l) => Ok(l),
                 None => tokio::select! {
                     _ = cancel.cancelled() => Err("Detenido.".to_string()),
-                    l = connect(folder, resume, use_kyo, model) => l,
+                    l = connect(folder, resume, use_kyo, model, mode) => l,
                 },
             };
             let Live { mut agent, events, mut inbox } = match live {
@@ -237,7 +238,6 @@ impl AgentState {
                     return;
                 }
             };
-            agent.options.mode = mode;
             let sink = events.clone();
             // El agente corre fuera del hilo de la interfaz.
             let mut work = tokio::spawn(async move {
@@ -335,7 +335,13 @@ impl Default for AgentState {
 }
 
 /// Crea (o reanuda) la sesión sobre la carpeta.
-async fn connect(folder: PathBuf, resume: Option<PathBuf>, use_kyo: bool, choice: ModelChoice) -> Result<Live, String> {
+async fn connect(
+    folder: PathBuf,
+    resume: Option<PathBuf>,
+    use_kyo: bool,
+    choice: ModelChoice,
+    mode: ModeSwitch,
+) -> Result<Live, String> {
     let workspace = Folder::open(&folder)?;
     let session = match resume {
         Some(path) => Session::load(&path)?,
@@ -365,7 +371,7 @@ async fn connect(folder: PathBuf, resume: Option<PathBuf>, use_kyo: bool, choice
         Arc::new(UiApprover(events.clone())),
         ToolContext::new(workspace),
         session,
-        AgentOptions::default(),
+        AgentOptions { mode, ..Default::default() },
     );
     Ok(Live { agent, events, inbox })
 }
@@ -503,7 +509,6 @@ fn scroll_to_end() {
 pub fn AgentView() -> Element {
     let state = use_context::<AgentState>();
     let mut input = use_signal(String::new);
-    let mut mode = state.mode;
     let mut use_kyo_tools = state.use_kyo_tools;
     let folder = state.folder.read().clone();
     let running = *state.running.read();
@@ -559,23 +564,6 @@ pub fn AgentView() -> Element {
                         span { class: "ch-time", title: "Modelo de esta sesión; para cambiarlo, empieza otra", "{m}" }
                     } else {
                         ModelPicker { slot: ModelSlot::Agent, disabled: running }
-                    }
-                    div { class: "sb-segmented", role: "group", aria_label: "Permisos",
-                        for (value, label, help) in [
-                            (PermissionMode::Plan, "Plan", "Solo lee; no cambia nada"),
-                            (PermissionMode::Ask, "Preguntar", "Pide permiso para escribir y ejecutar"),
-                            (PermissionMode::AcceptEdits, "Aceptar ediciones", "Edita archivos sin preguntar; pide permiso para ejecutar"),
-                        ] {
-                            button {
-                                key: "{label}",
-                                class: if *mode.read() == value { "sb-segment is-selected" } else { "sb-segment" },
-                                aria_pressed: if *mode.read() == value { "true" } else { "false" },
-                                title: help,
-                                disabled: running,
-                                onclick: move |_| mode.set(value),
-                                "{label}"
-                            }
-                        }
                     }
                     if let Some(f) = &folder {
                         button {
@@ -652,6 +640,7 @@ pub fn AgentView() -> Element {
                     if let Some(p) = state.credentials.read().as_ref() {
                         CredentialCard { request: p.request.clone(), on_done: move |c| state.give_credentials(c) }
                     }
+                    ModeBar { control: state.mode }
                     div { class: "ch-composer",
                         textarea {
                             class: "ch-input",
@@ -729,8 +718,10 @@ fn ItemView(item: Item) -> Element {
 #[component]
 pub(crate) fn ApprovalCard(request: ApprovalRequest, on_decide: EventHandler<Decision>) -> Element {
     let control = request.tool.starts_with("browser_") || request.tool.starts_with("computer_");
+    // Las demás tocan archivos.
+    let acts = control || request.tool == "run_command" || request.tool.starts_with("kyo_");
     let title = match request.risk {
-        Risk::Sensitive if control => "Esta acción puede tener consecuencias. ¿Permitir?",
+        Risk::Sensitive if acts => "Esta acción puede tener consecuencias. ¿Permitir?",
         Risk::Sensitive => "Toca un archivo sensible. ¿Permitir?",
         Risk::Execute => "¿Permitir esta ejecución?",
         Risk::ReadPrivate => "¿Permitir leer tus archivos?",
@@ -746,6 +737,9 @@ pub(crate) fn ApprovalCard(request: ApprovalRequest, on_decide: EventHandler<Dec
                 p { "{request.summary}" }
             }
             pre { "{detail}" }
+            if let Some(reason) = &request.reason {
+                p { "{reason}" }
+            }
             p { class: "ag-cred-note", "«Permitir en esta sesión» cubre: {request.grant_covers}." }
             div { class: "ag-approval-actions",
                 button { class: "dk-btn dk-btn-primary dk-btn-sm", onclick: move |_| on_decide.call(Decision::Allow), "Permitir" }
