@@ -637,3 +637,84 @@ async fn sign_in_can_be_declined_or_blocked() {
     }
     assert!(seen.lock().unwrap().is_empty());
 }
+
+fn cited(kind: &str, text_type: &str) -> Value {
+    json!([{ "type": kind, "content": [{
+        "type": text_type,
+        "text": "12 °C y lluvia",
+        "annotations": [{ "type": "url_citation", "url": "https://tiempo.cl/valdivia", "title": "Tiempo" }],
+    }] }])
+}
+
+#[tokio::test]
+async fn searches_with_each_provider() {
+    use anthropic::transport::mock::MockHttpClient;
+    use anthropic::types::beta::messages::BetaMessage;
+    let expected = Source { url: "https://tiempo.cl/valdivia".into(), title: "Tiempo".into() };
+
+    let (url, seen) = fake_api(vec![(200, json!({ "status": "completed", "output": cited("message", "output_text") }).to_string())]).await;
+    let answer = kyo_harness::openai::OpenAi::new(url, "k", "m").search("clima").await.unwrap();
+    assert_eq!((answer.text.as_str(), &answer.sources[..]), ("12 °C y lluvia", &[expected.clone()][..]));
+    let (head, body) = seen.lock().unwrap()[0].clone();
+    assert!(head.starts_with("post /responses ") && head.contains("authorization: bearer k"));
+    assert_eq!(body["tools"], json!([{ "type": "web_search" }]));
+
+    let (url, seen) = fake_api(vec![(200, json!({ "status": "completed", "steps": cited("model_output", "text") }).to_string())]).await;
+    let gemini = kyo_harness::chat_completions::ChatCompletions::new("gemini", format!("{url}/v1beta/openai"), "k", "m");
+    let answer = gemini.search("clima").await.unwrap();
+    assert_eq!((answer.text.as_str(), &answer.sources[..]), ("12 °C y lluvia", &[expected.clone()][..]));
+    let (head, body) = seen.lock().unwrap()[0].clone();
+    assert!(head.starts_with("post /v1beta/interactions ") && head.contains("x-goog-api-key: k"), "{head}");
+    assert_eq!(body["tools"], json!([{ "type": "google_search" }]));
+
+    let compatible = kyo_harness::chat_completions::ChatCompletions::new("compatible", url, "", "m");
+    assert!(kyo_harness::tools::web_search(Arc::new(compatible)).is_none());
+
+    let mut reply = json!(BetaMessage::mock("x"));
+    reply["content"] = json!([{ "type": "text", "text": "12 °C y lluvia", "citations": [{
+        "type": "web_search_result_location", "url": expected.url, "title": expected.title,
+        "encrypted_index": "x", "cited_text": "y"
+    }] }]);
+    let api = MockHttpClient::new();
+    api.push_message(serde_json::from_value::<BetaMessage>(reply).unwrap());
+    let answer = Claude::with_client(api.client(), "claude-opus-5-6").search("clima").await.unwrap();
+    assert_eq!((answer.text.as_str(), &answer.sources[..]), ("12 °C y lluvia", &[expected][..]));
+    assert_eq!(api.requests()[0].json()["tools"][0]["type"], "web_search_20250305");
+}
+
+/// En el chat, leer se pregunta una vez por sesión; lo sensible, siempre.
+#[tokio::test]
+async fn chat_asks_before_reading() {
+    let dir = TempDir::new();
+    dir.write("a.txt", "uno");
+    dir.write("b.txt", "dos");
+    dir.write("AppData/x.txt", "galletas");
+    let read = |p: &str| (TurnStop::ToolUse, vec![call("1", "read_file", json!({ "path": p }))]);
+    let approver = Arc::new(Always(Decision::AllowForSession, AtomicU32::new(0)));
+    let mut agent = Agent::new(
+        Arc::new(Script(Mutex::new(vec![read("a.txt"), read("b.txt"), read("AppData/x.txt"), done()]))),
+        ToolRegistry::local().ask_before_reading(),
+        approver.clone(),
+        ToolContext::new(Workspace::open(&dir.0).unwrap()),
+        Session::in_memory("s"),
+        AgentOptions::default(),
+    );
+    agent.run("lee", Arc::new(|_| {}), CancellationToken::new()).await.unwrap();
+    assert_eq!(approver.1.load(Ordering::Relaxed), 2);
+}
+
+/// Abrir un programa no debe dejar el comando esperando a que se cierre.
+#[cfg(windows)]
+#[tokio::test]
+async fn opening_a_program_returns_at_once() {
+    let dir = TempDir::new();
+    let cmd = "Start-Process ping -WindowStyle Hidden -ArgumentList '-n 25 127.0.0.1'; 'abierto'";
+    let mut r = rig(&dir, PermissionMode::Ask, Decision::Allow, vec![
+        (TurnStop::ToolUse, vec![call("1", "run_command", json!({ "command": cmd }))]),
+        done(),
+    ]);
+    let start = Instant::now();
+    r.run().await;
+    assert!(r.results()[0].0.contains("abierto"));
+    assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
+}

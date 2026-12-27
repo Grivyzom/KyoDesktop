@@ -1,9 +1,10 @@
 //! Proveedor para API con el formato Chat Completions: Google Gemini y servidores compatibles
 //! (OpenRouter, Groq, Ollama, LM Studio…).
 
+use crate::accounts::ProviderKind;
 use crate::http;
 use crate::message::{Block, Message, NativeContent, Role};
-use crate::provider::{Provider, ProviderError, StreamChunk, TurnReply, TurnRequest, TurnStop, Usage};
+use crate::provider::{Provider, ProviderError, SearchAnswer, StreamChunk, TurnReply, TurnRequest, TurnStop, Usage, SEARCH_SYSTEM};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
@@ -94,6 +95,32 @@ impl Provider for ChatCompletions {
     }
     fn model(&self) -> &str {
         &self.model
+    }
+
+    /// Solo Gemini: el formato Chat Completions no tiene búsqueda, así que usa su API propia.
+    fn can_search(&self) -> bool {
+        self.id == ProviderKind::Gemini.id()
+    }
+
+    async fn search(&self, query: &str) -> Result<SearchAnswer, ProviderError> {
+        if !self.can_search() {
+            return Err(ProviderError::Other("Este servidor no ofrece búsqueda en internet".into()));
+        }
+        let base = self.base_url.trim_end_matches("/openai");
+        let request =
+            http::client().post(format!("{base}/interactions")).header("x-goog-api-key", &self.key).header("Api-Revision", "2026-05-20").json(&json!({
+                "model": self.model,
+                "system_instruction": SEARCH_SYSTEM,
+                "input": query,
+                "tools": [{ "type": "google_search" }],
+                "store": false,
+            }));
+        let response = http::json(http::send(request).await?).await?;
+        if response["status"] == "failed" {
+            let detail = http::error_message(&response).unwrap_or_else(|| "Gemini no pudo buscar".into());
+            return Err(ProviderError::Other(detail));
+        }
+        Ok(http::cited_answer(&response["steps"], "model_output", "text"))
     }
 
     async fn turn(

@@ -5,12 +5,14 @@ mod command;
 mod files;
 mod search;
 mod web;
+mod web_search;
 
 pub use analysis::analysis_tools;
 pub use command::{kill_running_commands, RunCommand};
 pub use files::{EditFile, ReadFile, WriteFile};
 pub use search::{ListFiles, SearchText};
 pub use web::web_tools;
+pub use web_search::{sources_in, web_search, WEB_SEARCH};
 
 use crate::permission::Risk;
 use crate::workspace::Workspace;
@@ -103,6 +105,10 @@ pub trait Tool: Send + Sync {
     fn grant_key(&self, input: &Value, _ctx: &ToolContext) -> String {
         format!("{}:{input}", self.spec().name)
     }
+    /// Lo que cubre `grant_key`, para que el usuario sepa qué acepta.
+    fn grant_covers(&self, _input: &Value) -> String {
+        "esta misma acción".into()
+    }
     /// Soltar el futuro debe detener el trabajo en curso.
     async fn run(&self, input: Value, ctx: &ToolContext) -> ToolOutput;
 }
@@ -127,6 +133,13 @@ impl ToolRegistry {
         r
     }
 
+    /// Hace que leer también necesite permiso, una vez por sesión. Para cuando la carpeta de trabajo no
+    /// la eligió el usuario.
+    pub fn ask_before_reading(self) -> Self {
+        let wrap = |(name, tool)| (name, Arc::new(AskFirst(tool)) as Arc<dyn Tool>);
+        Self { tools: self.tools.into_iter().map(wrap).collect() }
+    }
+
     /// Sustituye a la que tenga el mismo nombre.
     pub fn add(&mut self, tool: Arc<dyn Tool>) {
         self.tools.insert(tool.spec().name, tool);
@@ -138,6 +151,40 @@ impl ToolRegistry {
 
     pub fn specs(&self) -> Vec<ToolSpec> {
         self.tools.values().map(|t| t.spec()).collect()
+    }
+}
+
+struct AskFirst(Arc<dyn Tool>);
+
+#[async_trait]
+impl Tool for AskFirst {
+    fn spec(&self) -> ToolSpec {
+        self.0.spec()
+    }
+    fn risk(&self, input: &Value, ctx: &ToolContext) -> Risk {
+        match self.0.risk(input, ctx) {
+            Risk::Read => Risk::ReadPrivate,
+            other => other,
+        }
+    }
+    fn asks_user(&self) -> bool {
+        self.0.asks_user()
+    }
+    fn summary(&self, input: &Value) -> String {
+        self.0.summary(input)
+    }
+    /// Todas las lecturas normales comparten permiso; las sensibles se siguen preguntando una a una.
+    fn grant_key(&self, input: &Value, ctx: &ToolContext) -> String {
+        match self.0.risk(input, ctx) {
+            Risk::Read => "leer".into(),
+            _ => self.0.grant_key(input, ctx),
+        }
+    }
+    fn grant_covers(&self, input: &Value) -> String {
+        self.0.grant_covers(input)
+    }
+    async fn run(&self, input: Value, ctx: &ToolContext) -> ToolOutput {
+        self.0.run(input, ctx).await
     }
 }
 

@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use kyo_harness::mcp::{McpClient, TokenSource};
-use kyo_harness::tools::web_tools;
+use kyo_harness::tools::{sources_in, web_search, web_tools, WEB_SEARCH};
 use kyo_harness::{
     Agent, AgentError, AgentEvent, AgentOptions, ApprovalRequest, Approver, Block, CancellationToken,
     CredentialPrompter, CredentialRequest, Credentials, Decision, PermissionMode, ProviderError, Risk, Role as MsgRole,
@@ -24,27 +24,27 @@ enum Item {
     User(String),
     Assistant(String),
     Progress(String),
-    Tool { id: String, summary: String, input: String, output: Option<String>, is_error: bool },
+    Tool { id: String, name: String, summary: String, input: String, output: Option<String>, is_error: bool },
     Note { text: String, is_error: bool },
 }
 
-enum UiMessage {
+pub(crate) enum UiMessage {
     Event(AgentEvent),
     Approval(ApprovalRequest, oneshot::Sender<Decision>),
     Credentials(CredentialRequest, oneshot::Sender<Option<Credentials>>),
 }
 
-struct PendingApproval {
-    request: ApprovalRequest,
-    reply: oneshot::Sender<Decision>,
+pub(crate) struct PendingApproval {
+    pub request: ApprovalRequest,
+    pub reply: oneshot::Sender<Decision>,
 }
 
-struct PendingCredentials {
-    request: CredentialRequest,
-    reply: oneshot::Sender<Option<Credentials>>,
+pub(crate) struct PendingCredentials {
+    pub request: CredentialRequest,
+    pub reply: oneshot::Sender<Option<Credentials>>,
 }
 
-struct UiPrompter(mpsc::UnboundedSender<UiMessage>);
+pub(crate) struct UiPrompter(pub mpsc::UnboundedSender<UiMessage>);
 
 #[async_trait]
 impl CredentialPrompter for UiPrompter {
@@ -55,7 +55,7 @@ impl CredentialPrompter for UiPrompter {
     }
 }
 
-struct UiApprover(mpsc::UnboundedSender<UiMessage>);
+pub(crate) struct UiApprover(pub mpsc::UnboundedSender<UiMessage>);
 
 #[async_trait]
 impl Approver for UiApprover {
@@ -283,10 +283,11 @@ impl AgentState {
                 AgentEvent::Progress(t) => self.append(t, true),
                 AgentEvent::ReplyFinished { .. } => self.streaming.set(false),
                 AgentEvent::Usage(u) => *self.usage.write() += u,
-                AgentEvent::ToolStarted { id, summary, input, .. } => {
+                AgentEvent::ToolStarted { id, name, summary, input } => {
                     self.streaming.set(false);
                     self.items.write().push(Item::Tool {
                         id,
+                        name,
                         summary,
                         input: pretty(&input),
                         output: None,
@@ -344,6 +345,9 @@ async fn connect(folder: PathBuf, resume: Option<PathBuf>, use_kyo: bool, choice
     }
     let (events, inbox) = mpsc::unbounded_channel();
     for tool in web_tools(Arc::new(UiPrompter(events.clone()))) {
+        tools.add(tool);
+    }
+    if let Some(tool) = web_search(provider.clone()) {
         tools.add(tool);
     }
     let agent = Agent::new(
@@ -407,6 +411,7 @@ fn items_from(session: &Session) -> Vec<Item> {
                 Block::Text { text } => items.push(Item::Assistant(text.clone())),
                 Block::ToolUse { id, name, input } => items.push(Item::Tool {
                     id: id.clone(),
+                    name: name.clone(),
                     summary: labels.get(name).map_or_else(|| name.clone(), |t| t.summary(input)),
                     input: pretty(input),
                     output: None,
@@ -421,7 +426,7 @@ fn items_from(session: &Session) -> Vec<Item> {
     items
 }
 
-fn pretty(value: &serde_json::Value) -> String {
+pub(crate) fn pretty(value: &serde_json::Value) -> String {
     match value.as_object() {
         // Los textos largos (código, comandos) se leen mejor sin escapar.
         Some(map) => map
@@ -659,7 +664,11 @@ fn ItemView(item: Item) -> Element {
         Item::Note { text, is_error } => rsx! {
             p { class: if is_error { "ag-note is-error" } else { "ag-note" }, role: "status", "{text}" }
         },
-        Item::Tool { summary, input, output, is_error, .. } => {
+        Item::Tool { name, summary, input, output, is_error, .. } => {
+            let sources = match &output {
+                Some(o) if name == WEB_SEARCH && !is_error => sources_in(o),
+                _ => Vec::new(),
+            };
             let (dot, label) = match (&output, is_error) {
                 (None, _) => ("ag-dot is-busy animate-pulse", "En curso"),
                 (Some(_), true) => ("ag-dot is-error", "Falló"),
@@ -674,16 +683,20 @@ fn ItemView(item: Item) -> Element {
                     pre { "{input}" }
                     if let Some(o) = output { pre { "{o}" } }
                 }
+                if !sources.is_empty() {
+                    crate::chat_agent::SourceLinks { sources }
+                }
             }
         }
     }
 }
 
 #[component]
-fn ApprovalCard(request: ApprovalRequest, on_decide: EventHandler<Decision>) -> Element {
+pub(crate) fn ApprovalCard(request: ApprovalRequest, on_decide: EventHandler<Decision>) -> Element {
     let title = match request.risk {
         Risk::Sensitive => "Toca un archivo sensible. ¿Permitir?",
         Risk::Execute => "¿Permitir esta ejecución?",
+        Risk::ReadPrivate => "¿Permitir leer tus archivos?",
         _ => "¿Permitir este cambio?",
     };
     let detail = pretty(&request.input);
@@ -692,11 +705,11 @@ fn ApprovalCard(request: ApprovalRequest, on_decide: EventHandler<Decision>) -> 
             strong { "{title}" }
             code { "{request.tool}" }
             pre { "{detail}" }
+            p { class: "ag-cred-note", "«Permitir en esta sesión» cubre: {request.grant_covers}." }
             div { class: "ag-approval-actions",
                 button { class: "dk-btn dk-btn-primary dk-btn-sm", onclick: move |_| on_decide.call(Decision::Allow), "Permitir" }
                 button {
                     class: "dk-btn dk-btn-secondary dk-btn-sm",
-                    title: "No volver a preguntar por este archivo, o por esta misma acción, en esta sesión",
                     onclick: move |_| on_decide.call(Decision::AllowForSession),
                     "Permitir en esta sesión"
                 }

@@ -13,6 +13,7 @@ pub mod chat;
 pub use chat::*;
 
 pub mod ai_providers;
+pub mod chat_agent;
 
 mod credential_card;
 pub mod agent_view;

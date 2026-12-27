@@ -1,6 +1,6 @@
 //! HTTP común a los proveedores sin SDK: petición con reintentos, errores legibles y eventos SSE.
 
-use crate::provider::ProviderError;
+use crate::provider::{ProviderError, SearchAnswer};
 use eventsource_stream::Eventsource;
 use futures_util::{Stream, StreamExt};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
@@ -93,6 +93,29 @@ pub(crate) fn events(response: Response) -> impl Stream<Item = Result<Value, Pro
                 .map_err(|e| ProviderError::Other(format!("Respuesta no reconocida: {e}")))
         });
     Box::pin(stream)
+}
+
+pub(crate) async fn json(response: Response) -> Result<Value, ProviderError> {
+    response.json().await.map_err(|e| ProviderError::Other(format!("Respuesta no reconocida: {}", root_cause(&e))))
+}
+
+/// Texto y citas de una respuesta con búsqueda. OpenAI y Gemini comparten forma: elementos con
+/// `content[].text` y `annotations[]` de tipo `url_citation`.
+pub(crate) fn cited_answer(items: &Value, item_type: &str, text_type: &str) -> SearchAnswer {
+    let mut answer = SearchAnswer::default();
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    for item in list(items).iter().filter(|i| i["type"] == item_type) {
+        for part in list(&item["content"]).iter().filter(|p| p["type"] == text_type) {
+            answer.text.push_str(part["text"].as_str().unwrap_or_default());
+            for cite in list(&part["annotations"]).iter().filter(|a| a["type"] == "url_citation") {
+                answer.add_source(
+                    cite["url"].as_str().unwrap_or_default(),
+                    cite["title"].as_str().unwrap_or_default(),
+                );
+            }
+        }
+    }
+    answer
 }
 
 /// Argumentos de una herramienta. Si no son JSON se dejan como texto: el agente se lo dirá al modelo.

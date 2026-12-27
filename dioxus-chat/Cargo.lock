@@ -3399,6 +3399,7 @@ version = "0.2.0"
 dependencies = [
  "anthropic",
  "async-trait",
+ "chrono",
  "cpp_demangle",
  "eventsource-stream",
  "futures-util",

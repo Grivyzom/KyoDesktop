@@ -8,7 +8,8 @@ pub struct Workspace {
 }
 
 /// Carpetas cuyo contenido son secretos o puede acabar ejecutándose.
-const SENSITIVE_DIRS: [&str; 7] = [".git", ".kyo", ".claude", ".ssh", ".aws", ".vscode", ".github"];
+const SENSITIVE_DIRS: [&str; 8] =
+    [".git", ".kyo", ".claude", ".ssh", ".aws", ".vscode", ".github", "appdata"];
 const SENSITIVE_EXT: [&str; 5] = ["pem", "key", "pfx", "p12", "kdbx"];
 const SENSITIVE_FILES: [&str; 5] = [".mcp.json", ".npmrc", ".netrc", "id_rsa", "id_ed25519"];
 

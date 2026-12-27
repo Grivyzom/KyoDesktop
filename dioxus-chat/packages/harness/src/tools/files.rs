@@ -153,6 +153,9 @@ impl Tool for WriteFile {
     fn grant_key(&self, input: &Value, ctx: &ToolContext) -> String {
         file_grant(input, ctx)
     }
+    fn grant_covers(&self, input: &Value) -> String {
+        format!("cambiar {}", text(input, "path"))
+    }
     async fn run(&self, input: Value, ctx: &ToolContext) -> ToolOutput {
         async {
             let input: WriteInput = parse(input)?;
@@ -217,6 +220,9 @@ impl Tool for EditFile {
     }
     fn grant_key(&self, input: &Value, ctx: &ToolContext) -> String {
         file_grant(input, ctx)
+    }
+    fn grant_covers(&self, input: &Value) -> String {
+        format!("cambiar {}", text(input, "path"))
     }
     async fn run(&self, input: Value, ctx: &ToolContext) -> ToolOutput {
         async {

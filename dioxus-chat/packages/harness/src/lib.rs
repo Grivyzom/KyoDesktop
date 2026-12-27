@@ -28,7 +28,7 @@ pub use agent::{Agent, AgentError, AgentEvent, AgentOptions, StopCause};
 pub use credentials::{CredentialKind, CredentialPrompter, CredentialRequest, Credentials, Secret};
 pub use message::{Block, Message, Role};
 pub use permission::{ApprovalRequest, Approver, Decision, PermissionMode, Risk};
-pub use provider::{Provider, ProviderError, StreamChunk, TurnReply, TurnRequest, TurnStop, Usage};
+pub use provider::{Provider, ProviderError, SearchAnswer, Source, StreamChunk, TurnReply, TurnRequest, TurnStop, Usage};
 pub use session::{Session, SessionSummary};
 pub use tools::{Tool, ToolContext, ToolOutput, ToolRegistry, ToolSpec};
 pub use workspace::Workspace;

@@ -5,12 +5,13 @@ use super::{parse, text, truncate_middle, Tool, ToolContext, ToolOutput, ToolSpe
 use crate::credentials::{CredentialKind, CredentialPrompter, CredentialRequest, Credentials, Secret, HIDDEN};
 use crate::permission::Risk;
 use async_trait::async_trait;
+use regex::Regex;
 use reqwest::cookie::{CookieStore, Jar};
 use reqwest::{redirect, Client, Method, RequestBuilder, Response};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use url::{Host, Url};
 
@@ -346,6 +347,8 @@ struct RequestInput {
     method: Option<String>,
     json: Option<Value>,
     form: Option<Map<String, Value>>,
+    #[serde(default)]
+    readable: bool,
 }
 
 fn method(input: &Value) -> &str {
@@ -367,7 +370,8 @@ impl Tool for WebRequest {
                     "url": { "type": "string" },
                     "method": { "type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"], "description": "Por defecto GET" },
                     "json": { "description": "Cuerpo JSON" },
-                    "form": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Cuerpo de formulario" }
+                    "form": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Cuerpo de formulario" },
+                    "readable": { "type": "boolean", "description": "true: solo el texto de una página HTML, para leer artículos o documentación. false (por defecto): HTML completo" }
                 },
                 "required": ["url"]
             }),
@@ -385,6 +389,12 @@ impl Tool for WebRequest {
         match check_url(text(input, "url")) {
             Ok(url) if method(input) == "GET" => format!("web_request:GET:{}", origin(&url)),
             _ => format!("web_request:{input}"),
+        }
+    }
+    fn grant_covers(&self, input: &Value) -> String {
+        match check_url(text(input, "url")) {
+            Ok(url) if method(input) == "GET" => format!("leer cualquier página de {}", origin(&url)),
+            _ => "esta misma petición".into(),
         }
     }
     async fn run(&self, input: Value, _: &ToolContext) -> ToolOutput {
@@ -425,6 +435,7 @@ impl WebRequest {
                 mask(&mut v, "", &is_token);
                 v.to_string()
             }
+            _ if input.readable && reply.kind.contains("html") => readable_text(&reply.body),
             _ => reply.body.clone(),
         };
         if let Some(token) = &site.bearer {
@@ -434,6 +445,33 @@ impl WebRequest {
         let text = format!("{}\n{kind}\n\n{body}", reply.head());
         if reply.status.is_client_error() || reply.status.is_server_error() { Err(text) } else { Ok(text) }
     }
+}
+
+/// Texto de una página, sin código ni etiquetas. Conserva los saltos entre bloques.
+fn readable_text(html: &str) -> String {
+    static RULES: OnceLock<[Regex; 4]> = OnceLock::new();
+    let [hidden, breaks, tags, blank] = RULES.get_or_init(|| {
+        [
+            r"(?is)<!--.*?-->|<head\b.*?</head>|<script\b.*?</script>|<style\b.*?</style>|<svg\b.*?</svg>|<noscript\b.*?</noscript>",
+            r"(?i)</?(?:p|div|br|li|ul|ol|tr|table|h[1-6]|section|article|header|footer|nav|pre|blockquote)\b[^>]*>",
+            r"<[^>]*>",
+            r"\s*\n\s*",
+        ]
+        .map(|r| Regex::new(r).expect("expresión válida"))
+    });
+    let text = hidden.replace_all(html, " ").replace(['\n', '\r', '\t'], " ");
+    let text = breaks.replace_all(&text, "\n");
+    let text = tags.replace_all(&text, " ");
+    let mut text = blank.replace_all(&text, "\n").into_owned();
+    // `&amp;` al final: antes convertiría `&amp;lt;` en una etiqueta.
+    for (entity, plain) in [
+        ("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&#x27;", "'"), ("&deg;", "°"),
+        ("&aacute;", "á"), ("&eacute;", "é"), ("&iacute;", "í"), ("&oacute;", "ó"), ("&uacute;", "ú"), ("&ntilde;", "ñ"),
+        ("&amp;", "&"),
+    ] {
+        text = text.replace(entity, plain);
+    }
+    text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
 fn is_token_in(value: &Value, is_token: &dyn Fn(&str) -> bool) -> bool {
@@ -447,6 +485,13 @@ fn is_token_in(value: &Value, is_token: &dyn Fn(&str) -> bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_become_text() {
+        let html = "<head><title>x</title></head><body><script>if (a<b) {}</script><h1>Clima &amp; tiempo</h1>\
+                    <p>Hoy\n <b>12&deg;C</b></p><!-- no --><ul><li>uno<li>&amp;lt;dos</ul>";
+        assert_eq!(readable_text(html), "Clima & tiempo\nHoy 12°C\nuno\n&lt;dos");
+    }
 
     #[test]
     fn only_safe_addresses() {

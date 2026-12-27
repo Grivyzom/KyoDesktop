@@ -1,8 +1,8 @@
-//! Modelos de IA con la API key del usuario: guardado, panel de Configuración, selector y chat directo.
+//! Modelos de IA con la API key del usuario: guardado, panel de Configuración, selector e historial del chat.
 //!
 //! Las claves se guardan cifradas en `<datos de Kyo>/ai_providers.json` y solo viajan al proveedor.
 
-use crate::chat::{trigger_auto_scroll, Message, MessageStatus, Role};
+use crate::chat::{Message, MessageStatus, Role};
 use crate::models::IsSettingsOpen;
 use crate::settings::{
     decrypt_token_from_storage, encrypt_token_for_storage, get_kyo_data_dir, sanitize_token, write_json_atomic,
@@ -10,9 +10,7 @@ use crate::settings::{
 };
 use dioxus::prelude::*;
 use kyo_harness::claude::DEFAULT_MODEL;
-use kyo_harness::{
-    Message as ModelMessage, ProviderAccount, ProviderError, ProviderKind, StreamChunk, TurnRequest, TurnStop,
-};
+use kyo_harness::{Message as ModelMessage, ProviderAccount, ProviderError, ProviderKind};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -127,57 +125,6 @@ pub fn describe_provider(e: &ProviderError) -> String {
         ),
         other => other.to_string(),
     }
-}
-
-/// Chat directo con el proveedor: sin herramientas ni datos de la cuenta de Kyō.
-/// Soltar el futuro (botón Detener) corta la petición.
-pub async fn stream_direct(
-    choice: ModelChoice,
-    history: Vec<ModelMessage>,
-    target_id: String,
-    mut messages: Signal<Vec<Message>>,
-) -> Result<(), String> {
-    const SYSTEM: &str = "Eres Kyō, el asistente de Kyo Desktop. Responde en el idioma del usuario. En este chat no \
-        tienes herramientas ni acceso a los espacios, bóvedas o archivos del usuario: si los necesitas, pide que \
-        pegue aquí el contenido.";
-    let provider = account(choice.kind)?.connect(&choice.model).map_err(|e| describe_provider(&e))?;
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let on_chunk = move |chunk| {
-        if let StreamChunk::Text(text) = chunk {
-            let _ = tx.send(text);
-        }
-    };
-    let mut append = |text: &str| {
-        if let Some(m) = messages.write().iter_mut().find(|m| m.id == target_id) {
-            m.content.push_str(text);
-        }
-        trigger_auto_scroll();
-    };
-    let request = TurnRequest { system: SYSTEM, tools: &[], messages: &history };
-    let turn = provider.turn(request, &on_chunk);
-    tokio::pin!(turn);
-    let result = loop {
-        tokio::select! {
-            biased;
-            Some(text) = rx.recv() => append(&text),
-            result = &mut turn => break result,
-        }
-    };
-    while let Ok(text) = rx.try_recv() {
-        append(&text);
-    }
-    let reply = result.map_err(|e| describe_provider(&e))?;
-    match reply.stop {
-        TurnStop::MaxTokens => append("\n\n*(La respuesta era demasiado larga y se cortó.)*"),
-        TurnStop::Refusal => return Err("El modelo rechazó esta petición.".into()),
-        TurnStop::Other(s) => return Err(format!("El modelo se detuvo: {s}")),
-        _ if reply.message.blocks.is_empty() => return Err("El modelo devolvió una respuesta vacía.".into()),
-        _ => {}
-    }
-    if let Some(m) = messages.write().iter_mut().find(|m| m.id == target_id) {
-        m.status = MessageStatus::Sent;
-    }
-    Ok(())
 }
 
 /// Conversación visible del chat, sin las respuestas fallidas ni la que se está generando.

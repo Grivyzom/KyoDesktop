@@ -95,9 +95,12 @@ pub enum MessageStatus {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolCall {
     pub id: String,
+    /// Identificador de la herramienta; `name` es lo que se muestra.
+    pub tool: String,
     pub name: String,
     pub args: String,
     pub output: Option<String>,
+    pub is_error: bool,
 }
 
 /// Represents a chat message within the conversation thread.
@@ -109,6 +112,7 @@ pub struct Message {
     pub timestamp: u64,
     pub status: MessageStatus,
     pub tool_calls: Vec<ToolCall>,
+    pub sources: Vec<kyo_harness::Source>,
 }
 
 impl Message {
@@ -121,6 +125,7 @@ impl Message {
             timestamp: current_timestamp_secs(),
             status,
             tool_calls: Vec::new(),
+            sources: Vec::new(),
         }
     }
 
@@ -196,6 +201,7 @@ pub fn ChatContainer() -> Element {
     // Reactive root states: No hardcoded chats or mock messages
     let mut messages = use_signal(Vec::<Message>::new);
 
+    let agent = crate::chat_agent::use_chat_agent();
     let mut is_generating = use_signal(|| false);
     let mut input_text = use_signal(String::new);
     let mut generation_task: Signal<Option<dioxus::dioxus_core::Task>> = use_signal(|| None);
@@ -213,6 +219,7 @@ pub fn ChatContainer() -> Element {
         if let Some(task) = generation_task.write().take() {
             task.cancel();
         }
+        agent.dismiss();
         is_generating.set(false);
 
         // Transition any active streaming messages to Sent so partial output is retained
@@ -220,6 +227,10 @@ pub fn ChatContainer() -> Element {
         for msg in msgs.iter_mut() {
             if msg.status == MessageStatus::Streaming {
                 msg.status = MessageStatus::Sent;
+                for tool in msg.tool_calls.iter_mut().filter(|t| t.output.is_none()) {
+                    tool.output = Some("Detenida; puede haberse ejecutado en parte.".to_string());
+                    tool.is_error = true;
+                }
                 if msg.content.is_empty() {
                     msg.content = "*(Generation stopped by user)*".to_string();
                 } else {
@@ -326,6 +337,7 @@ pub fn ChatContainer() -> Element {
             timestamp: current_timestamp_secs(),
             status: MessageStatus::Streaming,
             tool_calls: Vec::new(),
+            sources: Vec::new(),
         };
         messages.write().push(placeholder);
         is_generating.set(true);
@@ -346,7 +358,7 @@ pub fn ChatContainer() -> Element {
         let task = spawn(async move {
             let res = match direct {
                 Some((choice, history)) => {
-                    crate::ai_providers::stream_direct(choice, history, target_id.clone(), messages).await
+                    agent.reply(choice, history, target_id.clone(), messages).await
                 }
                 None => stream_kyo_ask(prompt_clone, history, target_id.clone(), messages, is_generating).await,
             };
@@ -473,6 +485,8 @@ pub fn ChatContainer() -> Element {
                 on_retry,
             }
 
+            crate::chat_agent::ChatPrompts { agent }
+
             // Bottom Dock: Sticky Input & Control Area
             ChatInput {
                 input_text,
@@ -512,7 +526,7 @@ pub fn MessageList(
                     class: "ch-empty",
                     h2 { "¿En qué trabajamos hoy?" }
                     if let Some(choice) = crate::ai_providers::chat_choice() {
-                        p { "Hablas directamente con {choice}, con tu API key. No ve tus espacios ni bóvedas; para eso, elige «IA de Kyō»." }
+                        p { "Hablas directamente con {choice}, con tu API key. Puede buscar en internet y, con tu permiso, usar tu equipo. No ve tus espacios ni bóvedas; para eso, elige «IA de Kyō»." }
                     } else {
                         p { "Pregunta sobre tus espacios y bóvedas, pide código o dicta tu mensaje con el micrófono." }
                     }
@@ -578,9 +592,9 @@ pub fn MessageBubble(
                 class: "ch-assistant",
 
                 // Tool Calls Section (if any were invoked)
-                for tool in message.tool_calls.iter() {
+                for (i, tool) in message.tool_calls.iter().enumerate() {
                     ToolCallBadge {
-                        key: "{tool.id}",
+                        key: "{i}",
                         tool: tool.clone(),
                     }
                 }
@@ -600,6 +614,10 @@ pub fn MessageBubble(
                             is_streaming: message.status == MessageStatus::Streaming,
                         }
                     }
+                }
+
+                if !message.sources.is_empty() {
+                    crate::chat_agent::SourceLinks { sources: message.sources.clone() }
                 }
 
                 // Error Resilience Banner
@@ -661,7 +679,9 @@ pub fn ToolCallBadge(tool: ToolCall) -> Element {
                 }
                 div {
                     class: "flex items-center gap-2 text-zinc-400 text-[11px]",
-                    if tool.output.is_some() {
+                    if tool.is_error {
+                        span { style: "color: var(--kyo-danger-fg)", "Falló" }
+                    } else if tool.output.is_some() {
                         span { class: "text-emerald-400 flex items-center gap-1",
                             span { class: "w-1.5 h-1.5 rounded-full bg-emerald-400" }
                             "Completado"
@@ -1243,9 +1263,11 @@ pub async fn stream_kyo_ask(
                                         .to_string();
                                     msg.tool_calls.push(ToolCall {
                                         id: generate_unique_id(),
+                                        tool: tool_name.clone(),
                                         name: tool_name,
                                         args: act.to_string(),
                                         output: None,
+                                        is_error: false,
                                     });
                                 }
                             }
@@ -1262,9 +1284,11 @@ pub async fn stream_kyo_ask(
                             if let Some(msg) = msgs.iter_mut().find(|m| m.id == target_msg_id) {
                                 msg.tool_calls.push(ToolCall {
                                     id: generate_unique_id(),
+                                    tool: "mcp_pending_confirmation".to_string(),
                                     name: "mcp_pending_confirmation".to_string(),
                                     args: pending_val.to_string(),
                                     output: Some("Acción en espera de confirmación del usuario.".to_string()),
+                                    is_error: false,
                                 });
                             }
                             drop(msgs);

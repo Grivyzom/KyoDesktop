@@ -8,6 +8,8 @@ use serde_json::Value;
 pub enum Risk {
     /// Solo lee dentro de la carpeta de trabajo (o datos propios marcados como lectura).
     Read,
+    /// Lee archivos normales, pero en una carpeta que el usuario no eligió.
+    ReadPrivate,
     /// Modifica archivos normales de la carpeta de trabajo.
     Write,
     /// Ejecuta comandos o cambia datos fuera del equipo.
@@ -38,6 +40,7 @@ pub enum Verdict {
 pub fn evaluate(mode: PermissionMode, risk: Risk) -> Verdict {
     match (mode, risk) {
         (_, Risk::Read) => Verdict::Allow,
+        (_, Risk::ReadPrivate) => Verdict::Ask,
         (PermissionMode::Plan, _) => Verdict::Deny,
         (PermissionMode::AcceptEdits, Risk::Write) => Verdict::Allow,
         _ => Verdict::Ask,
@@ -52,6 +55,8 @@ pub struct ApprovalRequest {
     /// Lo que se va a hacer, legible para una persona.
     pub summary: String,
     pub input: Value,
+    /// Qué abarca «permitir en esta sesión», legible para una persona.
+    pub grant_covers: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +86,8 @@ mod tests {
             assert_eq!(evaluate(Plan, risk), Verdict::Deny);
             assert_eq!(evaluate(Ask, risk), Verdict::Ask);
         }
+        assert_eq!(evaluate(Plan, Risk::ReadPrivate), Verdict::Ask);
+        assert_eq!(evaluate(AcceptEdits, Risk::ReadPrivate), Verdict::Ask);
         assert_eq!(evaluate(AcceptEdits, Risk::Write), Verdict::Allow);
         assert_eq!(evaluate(AcceptEdits, Risk::Execute), Verdict::Ask);
         assert_eq!(evaluate(AcceptEdits, Risk::Sensitive), Verdict::Ask);

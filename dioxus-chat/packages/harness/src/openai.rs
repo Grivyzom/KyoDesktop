@@ -2,7 +2,7 @@
 
 use crate::http;
 use crate::message::{Block, Message, NativeContent, Role};
-use crate::provider::{Provider, ProviderError, StreamChunk, TurnReply, TurnRequest, TurnStop, Usage};
+use crate::provider::{Provider, ProviderError, SearchAnswer, StreamChunk, TurnReply, TurnRequest, TurnStop, Usage, SEARCH_SYSTEM};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -85,6 +85,25 @@ impl Provider for OpenAi {
             }
         }
         Err(ProviderError::Other("Se cortó la respuesta antes de terminar".into()))
+    }
+
+    fn can_search(&self) -> bool {
+        true
+    }
+
+    async fn search(&self, query: &str) -> Result<SearchAnswer, ProviderError> {
+        let request = http::client().post(format!("{}/responses", self.base_url)).bearer_auth(&self.key).json(&json!({
+            "model": self.model,
+            "instructions": SEARCH_SYSTEM,
+            "input": query,
+            "tools": [{ "type": "web_search" }],
+            "store": false,
+        }));
+        let response = http::json(http::send(request).await?).await?;
+        if response["status"] == "failed" {
+            return Err(failure(&response));
+        }
+        Ok(http::cited_answer(&response["output"], "message", "output_text"))
     }
 }
 

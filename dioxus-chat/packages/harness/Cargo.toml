@@ -11,6 +11,7 @@ path = "src/lib.rs"
 [dependencies]
 anthropic = "0.5.0"
 async-trait = "0.1.92"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 cpp_demangle = "0.6.0"
 eventsource-stream = "0.2"
 futures-util = "0.3.34"

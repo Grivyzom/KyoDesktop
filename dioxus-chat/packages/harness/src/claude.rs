@@ -1,12 +1,12 @@
 //! Proveedor Claude (Messages API) con el SDK oficial.
 
 use crate::message::{Block, Message, NativeContent, Role};
-use crate::provider::{Provider, ProviderError, StreamChunk, TurnReply, TurnRequest, TurnStop, Usage};
+use crate::provider::{Provider, ProviderError, SearchAnswer, StreamChunk, TurnReply, TurnRequest, TurnStop, Usage, SEARCH_SYSTEM};
 use anthropic::types::beta::messages::{
     BetaCacheControl, BetaContentBlockDelta, BetaContentBlockParam, BetaEffortLevel, BetaFallbacksParam,
     BetaMessage, BetaMessageParam, BetaMessageStreamEvent, BetaOutputConfig, BetaStopReason,
     BetaThinkingBlockBinding, BetaThinkingConfigAdaptive, BetaThinkingDisplayMode,
-    BetaThinkingPrefixMismatchBehavior, BetaTool, BetaToolInputSchema, MessageCreateParams,
+    BetaThinkingPrefixMismatchBehavior, BetaTool, BetaToolInputSchema, BetaWebSearchTool20250305, MessageCreateParams,
 };
 use anthropic::{ApiErrorKind, CallError, Client, StreamError};
 use async_trait::async_trait;
@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 pub const DEFAULT_MODEL: &str = "claude-opus-5-6";
 const PROVIDER_ID: &str = "claude";
 const MAX_TOKENS: i64 = 64_000;
+const SEARCH_MAX_TOKENS: i64 = 8_000;
 
 pub struct Claude {
     client: Client,
@@ -113,6 +114,45 @@ impl Provider for Claude {
         }
         let message = stream.final_message().await.map_err(stream_error)?;
         Ok(from_wire(message))
+    }
+
+    fn can_search(&self) -> bool {
+        true
+    }
+
+    async fn search(&self, query: &str) -> Result<SearchAnswer, ProviderError> {
+        let mut history = vec![json!({ "role": "user", "content": query })];
+        let mut answer = SearchAnswer::default();
+        // Una búsqueda larga puede venir en varias partes.
+        for _ in 0..4 {
+            let messages: Vec<BetaMessageParam> = history
+                .iter()
+                .cloned()
+                .map(BetaMessageParam::try_from)
+                .collect::<Result<_, _>>()
+                .map_err(|e| ProviderError::Other(format!("Mensaje no válido: {e}")))?;
+            let params = MessageCreateParams::new(self.model.as_str(), messages, SEARCH_MAX_TOKENS)
+                .system(SEARCH_SYSTEM)
+                .add_tool(BetaWebSearchTool20250305::new().max_uses(5));
+            let reply = self.client.beta().messages().create(params).await.map_err(call_error)?;
+            let content = json!(reply.content);
+            add_cited(&mut answer, &content);
+            if reply.stop_reason != Some(BetaStopReason::PauseTurn) {
+                break;
+            }
+            history.push(json!({ "role": "assistant", "content": content }));
+        }
+        Ok(answer)
+    }
+}
+
+fn add_cited(answer: &mut SearchAnswer, content: &Value) {
+    for block in content.as_array().into_iter().flatten().filter(|b| b["type"] == "text") {
+        answer.text.push_str(block["text"].as_str().unwrap_or_default());
+        for cite in block["citations"].as_array().into_iter().flatten() {
+            answer
+                .add_source(cite["url"].as_str().unwrap_or_default(), cite["title"].as_str().unwrap_or_default());
+        }
     }
 }
 
