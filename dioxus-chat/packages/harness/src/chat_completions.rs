@@ -1,4 +1,4 @@
-//! Proveedor para API con el formato Chat Completions: Google Gemini y servidores compatibles
+//! Proveedor para API con el formato Chat Completions: Google Gemini, NEAR AI y servidores compatibles
 //! (OpenRouter, Groq, Ollama, LM Studio…).
 
 use crate::http;

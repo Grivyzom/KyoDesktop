@@ -1,7 +1,7 @@
 //! Núcleo de agente (harness) de Kyo Desktop. No depende de la UI.
 //!
 //! - [`agent`]: bucle modelo → herramientas → modelo, con cancelación.
-//! - [`provider`]: contrato con el modelo; [`claude`], [`openai`] y [`chat_completions`] (Gemini y compatibles) lo implementan.
+//! - [`provider`]: contrato con el modelo; [`claude`], [`openai`] y [`chat_completions`] (Gemini, NEAR AI y compatibles) lo implementan.
 //! - [`accounts`]: qué proveedores hay y cómo conectarse a ellos con una API key.
 //! - [`tools`]: contrato de herramienta, registro y herramientas locales; [`mcp`] añade las remotas.
 //! - [`credentials`]: datos de acceso que el usuario da a la app sin que los vea el modelo.
