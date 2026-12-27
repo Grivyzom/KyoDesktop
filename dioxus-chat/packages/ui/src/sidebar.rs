@@ -7,7 +7,7 @@
 use crate::agent_view::{saved_sessions, AgentState};
 use crate::chats::{cloud_links, local_projects, period, use_chats, ChatLink, ChatMeta};
 use crate::dashboard::{
-    use_kyo_cloud, Icon, ICON_ARROW_RIGHT, ICON_CHAT, ICON_CHEVRON, ICON_CLOUD, ICON_FOLDER, ICON_GRID, ICON_SERVER,
+    use_kyo_cloud, Icon, ICON_ARROW_RIGHT, ICON_CHAT, ICON_CHEVRON, ICON_FOLDER, ICON_GRID, ICON_SERVER,
     ICON_VAULT,
 };
 use crate::models::{ActiveView, AppTheme, IsSettingsOpen};
@@ -19,6 +19,8 @@ const ICON_AGENT: &str = "M7 8h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v
 const ICON_PROMPT: &str = "M4 17l6-6-6-6M12 19h8";
 const ICON_TERMINAL: &str = "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 9l3 3-3 3M13 15h4";
 const ICON_PLUS: &str = "M12 5v14M5 12h14";
+const ICON_TOOLS: &str = "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z";
+const ICON_SPACE: &str = "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4";
 const ICON_MORE: &str = "M5 12h.01M12 12h.01M19 12h.01";
 
 /// Proyectos sin conversaciones que se enseñan antes de «Ver más».
@@ -474,21 +476,24 @@ fn Navigation() -> Element {
                     span { class: "md-spinner", title: "Trabajando" }
                 }
             }
+            div { class: "sb-sep", role: "separator" }
             NavItem { view: ActiveView::Projects, icon: ICON_PROMPT, label: "Proyectos & CLI", hint: "Vincular proyectos, gestionar tokens y herramientas MCP (kyo-cli)" }
             NavItem { view: ActiveView::Vault, icon: ICON_VAULT, label: "Bóveda", hint: "Archivos y carpetas de tus bóvedas locales y en la nube" }
+            div { class: "sb-sep", role: "separator" }
             button {
                 class: "sb-vgroup-item",
                 aria_expanded: if expanded { "true" } else { "false" },
                 title: "Módulos, terminal y servidor Ubuntu",
                 disabled: inside,
                 onclick: move |_| more.toggle(),
-                Icon { d: ICON_CHEVRON, class: if expanded { "sb-vgroup-icon sb-chevron is-open" } else { "sb-vgroup-icon sb-chevron" } }
+                Icon { d: ICON_TOOLS, class: "sb-vgroup-icon" }
                 span { class: "sb-vgroup-label", "Herramientas" }
                 if !expanded && installing {
                     span { class: "md-spinner", title: "Instalación en curso" }
                 } else if !expanded && vm_on {
                     span { class: "sb-count", title: "Servidor Ubuntu encendido", "ON" }
                 }
+                span { class: "sb-trail", Chevron { open: expanded } }
             }
             if expanded {
                 NavItem { view: ActiveView::Modules, icon: crate::modules_view::ICON_PACKAGE, label: "Módulos", hint: "Instalar Docker, Rust, Go, Node, Figma, Notion y otros módulos de desarrollo",
@@ -507,6 +512,14 @@ fn Navigation() -> Element {
     }
 }
 
+/// Indica, siempre a la derecha, que la fila se despliega.
+#[component]
+fn Chevron(open: bool) -> Element {
+    rsx! {
+        Icon { d: ICON_CHEVRON, class: if open { "dk-ic-sm sb-chevron is-open" } else { "dk-ic-sm sb-chevron" } }
+    }
+}
+
 #[component]
 fn NavItem(view: ActiveView, icon: &'static str, label: &'static str, hint: &'static str, children: Element) -> Element {
     let active = current_view() == Some(view);
@@ -518,7 +531,7 @@ fn NavItem(view: ActiveView, icon: &'static str, label: &'static str, hint: &'st
             onclick: move |_| go(view),
             Icon { d: icon, class: "sb-vgroup-icon" }
             span { class: "sb-vgroup-label", "{label}" }
-            {children}
+            span { class: "sb-trail", {children} }
         }
     }
 }
@@ -587,7 +600,6 @@ fn Conversations(mut search_query: Signal<String>) -> Element {
                     rsx! {
                         ProjectSection {
                             title: "En este equipo",
-                            icon: ICON_FOLDER,
                             groups: group(projects.read().clone(), &local),
                             query: query.clone(),
                             empty: "Sin proyectos locales.",
@@ -596,7 +608,6 @@ fn Conversations(mut search_query: Signal<String>) -> Element {
                         }
                         ProjectSection {
                             title: "Kyō Web",
-                            icon: ICON_CLOUD,
                             groups: group(cloud_links(&cloud), &remote),
                             query,
                             empty,
@@ -640,7 +651,6 @@ fn Conversations(mut search_query: Signal<String>) -> Element {
 #[component]
 fn ProjectSection(
     title: &'static str,
-    icon: &'static str,
     groups: Vec<Group>,
     query: String,
     empty: &'static str,
@@ -668,7 +678,7 @@ fn ProjectSection(
     rsx! {
         section {
             h2 { class: "sidebar-section-title",
-                span { class: "sb-section-name", Icon { d: icon, class: "dk-ic-xs" } "{title}" }
+                "{title}"
             }
             if none {
                 p { class: "sb-hint", "{empty} "
@@ -696,7 +706,11 @@ fn ProjectRow(group: Group, force_open: bool) -> Element {
     let Group { link, entries } = group;
     let expanded = *open.read() || (force_open && !entries.is_empty());
     let count = entries.len();
-    let is_vault = matches!(link, ChatLink::Vault { .. });
+    let icon = match &link {
+        ChatLink::Space { .. } => ICON_SPACE,
+        ChatLink::Vault { .. } => ICON_VAULT,
+        _ => ICON_FOLDER,
+    };
     let (start, target) = (link.clone(), link.clone());
     let hint = match &link {
         ChatLink::Project { root, .. } => root.clone(),
@@ -710,10 +724,7 @@ fn ProjectRow(group: Group, force_open: bool) -> Element {
                     title: "{hint}",
                     aria_expanded: if expanded { "true" } else { "false" },
                     onclick: move |_| open.toggle(),
-                    Icon { d: ICON_CHEVRON, class: if expanded { "dk-ic-xs sb-chevron is-open" } else { "dk-ic-xs sb-chevron" } }
-                    if is_vault {
-                        Icon { d: ICON_VAULT, class: "dk-ic-xs" }
-                    }
+                    Icon { d: icon, class: "sb-vgroup-icon" }
                     span { class: "sb-row-title", "{link.name()}" }
                     if count > 0 {
                         span { class: "sb-count", title: "Conversaciones", "{count}" }
@@ -727,7 +738,15 @@ fn ProjectRow(group: Group, force_open: bool) -> Element {
                         chats.start(start.clone());
                         go(ActiveView::Chat);
                     },
-                    Icon { d: ICON_PLUS, class: "dk-ic-xs" }
+                    Icon { d: ICON_PLUS, class: "dk-ic-sm" }
+                }
+                // El teclado y los lectores de pantalla ya despliegan con el nombre.
+                button {
+                    class: "sb-row-btn",
+                    tabindex: "-1",
+                    aria_hidden: "true",
+                    onclick: move |_| open.toggle(),
+                    Chevron { open: expanded }
                 }
             }
             if expanded {
@@ -841,7 +860,7 @@ fn EntryRow(entry: Entry, show_link: bool) -> Element {
                             go(ActiveView::Agent);
                         }
                     },
-                    Icon { d: if id.is_some() { ICON_CHAT } else { ICON_AGENT }, class: "dk-ic-xs" }
+                    Icon { d: if id.is_some() { ICON_CHAT } else { ICON_AGENT }, class: "sb-vgroup-icon" }
                     span { class: "sb-row-text",
                         span { class: "sb-row-title", "{title}" }
                         if show_link && link != ChatLink::General {
