@@ -197,7 +197,7 @@ pub fn ModelPicker(slot: ModelSlot, disabled: bool) -> Element {
         if let (Some(open), Some(tab)) = (settings_open, settings_tab) {
             button {
                 class: "dk-btn dk-btn-secondary dk-btn-xs",
-                title: "Conectar Google Gemini, OpenAI, Claude u otro servidor con tu API key",
+                title: "Conectar Google Gemini, OpenAI, Claude, NEAR AI u otro servidor con tu API key",
                 onclick: move |_| {
                     let (mut open, mut tab) = (open.0, tab);
                     tab.set(Some(SettingsTab::AiModels));
@@ -230,6 +230,7 @@ fn keys_page(kind: ProviderKind) -> Option<(&'static str, &'static str)> {
         ProviderKind::Gemini => Some(("Obtener clave en Google AI Studio", "https://aistudio.google.com/apikey")),
         ProviderKind::OpenAi => Some(("Obtener clave en OpenAI", "https://platform.openai.com/api-keys")),
         ProviderKind::Claude => Some(("Obtener clave en Claude Console", "https://platform.claude.com/settings/keys")),
+        ProviderKind::NearAi => Some(("Obtener clave en NEAR AI Cloud", "https://cloud.near.ai/dashboard/organizations")),
         ProviderKind::Compatible => None,
     }
 }

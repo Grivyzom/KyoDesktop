@@ -50,7 +50,7 @@ pub(crate) async fn send(request: RequestBuilder) -> Result<Response, ProviderEr
     }
 }
 
-fn status_error(status: StatusCode, body: &str) -> ProviderError {
+pub(crate) fn status_error(status: StatusCode, body: &str) -> ProviderError {
     let parsed: Value = serde_json::from_str(body).unwrap_or_default();
     // Gemini envuelve a veces el error en una lista.
     let detail = error_message(parsed.get(0).unwrap_or(&parsed))
