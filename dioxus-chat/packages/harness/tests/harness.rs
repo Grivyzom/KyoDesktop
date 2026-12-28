@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use kyo_harness::claude::Claude;
+use kyo_harness::usage::{metered, Origin};
 use kyo_harness::*;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -420,7 +421,7 @@ async fn chat_completions_round_trip() {
         // Segunda llamada con el índice repetido, y final `stop`.
         delta(json!({ "tool_calls": [{ "index": 0, "id": "c2", "function": { "name": "list_files", "arguments": "{}" } }] })),
         end("stop"),
-        json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 3 } }),
+        json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 20 } }),
     ]);
     first.push_str("data: [DONE]\n\n");
     let (url, seen) = fake_api(vec![
@@ -652,17 +653,24 @@ async fn searches_with_each_provider() {
     use anthropic::types::beta::messages::BetaMessage;
     let expected = Source { url: "https://tiempo.cl/valdivia".into(), title: "Tiempo".into() };
 
-    let (url, seen) = fake_api(vec![(200, json!({ "status": "completed", "output": cited("message", "output_text") }).to_string())]).await;
+    let (url, seen) = fake_api(vec![(200, json!({ "status": "completed", "output": cited("message", "output_text"),
+        "usage": { "input_tokens": 10, "input_tokens_details": { "cached_tokens": 4, "cache_write_tokens": 3 }, "output_tokens": 2 } }).to_string())]).await;
     let answer = kyo_harness::openai::OpenAi::new(url, "k", "m").search("clima").await.unwrap();
     assert_eq!((answer.text.as_str(), &answer.sources[..]), ("12 °C y lluvia", &[expected.clone()][..]));
+    let used = answer.usage;
+    assert_eq!((used.input_tokens, used.cached_input_tokens, used.cache_write_tokens, used.output_tokens), (3, 4, 3, 2));
     let (head, body) = seen.lock().unwrap()[0].clone();
     assert!(head.starts_with("post /responses ") && head.contains("authorization: bearer k"));
     assert_eq!(body["tools"], json!([{ "type": "web_search" }]));
 
-    let (url, seen) = fake_api(vec![(200, json!({ "status": "completed", "steps": cited("model_output", "text") }).to_string())]).await;
+    let (url, seen) = fake_api(vec![(200, json!({ "status": "completed", "steps": cited("model_output", "text"),
+        "usage": { "total_input_tokens": 7, "total_cached_tokens": 2, "total_output_tokens": 23, "total_thought_tokens": 49, "total_tool_use_tokens": 5,
+            "grounding_tool_count": [{ "type": "google_search", "count": 2 }] } }).to_string())]).await;
     let gemini = kyo_harness::chat_completions::ChatCompletions::new("gemini", format!("{url}/v1beta/openai"), "k", "m");
     let answer = gemini.search("clima").await.unwrap();
     assert_eq!((answer.text.as_str(), &answer.sources[..]), ("12 °C y lluvia", &[expected.clone()][..]));
+    let used = answer.usage;
+    assert_eq!((used.input_tokens, used.cached_input_tokens, used.output_tokens, used.searches), (10, 2, 72, 2));
     let (head, body) = seen.lock().unwrap()[0].clone();
     assert!(head.starts_with("post /v1beta/interactions ") && head.contains("x-goog-api-key: k"), "{head}");
     assert_eq!(body["tools"], json!([{ "type": "google_search" }]));
@@ -675,9 +683,19 @@ async fn searches_with_each_provider() {
         "type": "web_search_result_location", "url": expected.url, "title": expected.title,
         "encrypted_index": "x", "cited_text": "y"
     }] }]);
+    reply["usage"] = json!({ "input_tokens": 5, "cache_read_input_tokens": 6, "cache_creation_input_tokens": 7,
+        "output_tokens": 8, "server_tool_use": { "web_search_requests": 1, "web_fetch_requests": 0 } });
     let api = MockHttpClient::new();
     api.push_message(serde_json::from_value::<BetaMessage>(reply).unwrap());
-    let answer = Claude::with_client(api.client(), "claude-opus-5-6").search("clima").await.unwrap();
+    let claude = Arc::new(Claude::with_client(api.client(), "claude-opus-5-6"));
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let sink = records.clone();
+    let metered = metered(claude, ProviderKind::Claude, Origin::Chat, Arc::new(move |r| sink.lock().unwrap().push(r)));
+    let answer = metered.search("clima").await.unwrap();
+    let records = records.lock().unwrap();
+    assert_eq!((records.len(), records[0].model.as_str(), records[0].usage), (1, "claude-opus-5-6", answer.usage));
+    let used = answer.usage;
+    assert_eq!((used.input_tokens, used.cached_input_tokens, used.cache_write_tokens, used.output_tokens, used.searches), (5, 6, 7, 8, 1));
     assert_eq!((answer.text.as_str(), &answer.sources[..]), ("12 °C y lluvia", &[expected][..]));
     assert_eq!(api.requests()[0].json()["tools"][0]["type"], "web_search_20250305");
 }

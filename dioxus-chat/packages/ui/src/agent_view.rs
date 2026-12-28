@@ -10,6 +10,7 @@ use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use kyo_harness::mcp::{McpClient, TokenSource};
 use kyo_harness::tools::{browser_tools, computer_tools, sources_in, web_search, web_tools, WEB_SEARCH};
+use kyo_harness::usage::Origin;
 use kyo_harness::{
     Agent, AgentError, AgentEvent, AgentOptions, ApprovalRequest, Approver, Block, CancellationToken,
     CredentialPrompter, CredentialRequest, Credentials, Decision, ModeSwitch, ProviderError, Risk, Role as MsgRole,
@@ -350,7 +351,7 @@ async fn connect(
             Session::create(&sessions_dir()?, &workspace.display_root(), choice.kind, &choice.model, system)
         }
     };
-    let provider = account(choice.kind)?.connect(&choice.model).map_err(|e| describe_provider(&e))?;
+    let provider = crate::usage_view::connect(&account(choice.kind)?, &choice.model, Origin::Agent)?;
     let mut tools = ToolRegistry::local();
     if use_kyo {
         add_kyo_tools(&mut tools).await?;
@@ -557,7 +558,7 @@ pub fn AgentView() -> Element {
                 div { class: "ch-header-actions",
                     if usage.output_tokens > 0 {
                         span { class: "ch-time", title: "Tokens de entrada (de ellos, en caché) y de salida",
-                            "{usage.input_tokens + usage.cached_input_tokens} ({usage.cached_input_tokens}) → {usage.output_tokens}"
+                            "{usage.prompt_tokens()} ({usage.cached_input_tokens}) → {usage.output_tokens}"
                         }
                     }
                     if let Some(m) = state.model.read().as_ref() {

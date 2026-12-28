@@ -11,6 +11,7 @@ use dioxus::core::ScopeId;
 use dioxus::prelude::*;
 use kyo_harness::agent::{chat_prompt, ChatScope};
 use kyo_harness::tools::{browser_tools, computer_tools, sources_in, web_search, web_tools, WEB_SEARCH};
+use kyo_harness::usage::Origin;
 use kyo_harness::{
     Agent, AgentError, AgentEvent, AgentOptions, CancellationToken, Decision, Message as ModelMessage, ModeSwitch, ProviderAccount,
     ProviderError, ProviderKind, Session, Source, StopCause, ToolContext, ToolRegistry, Workspace,
@@ -235,7 +236,7 @@ async fn connect(
     tools: bool,
     mode: ModeSwitch,
 ) -> Result<Live, String> {
-    let provider = account.connect(model).map_err(|e| describe_provider(&e))?;
+    let provider = crate::usage_view::connect(account, model, Origin::Chat)?;
     let folder = match link {
         ChatLink::Project { root, .. } => PathBuf::from(root),
         _ => std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })

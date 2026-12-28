@@ -71,6 +71,7 @@ pub use projects_view::*;
 
 
 pub mod dev_modules;
+pub mod usage_view;
 pub use dev_modules::*;
 
 pub mod modules_view;

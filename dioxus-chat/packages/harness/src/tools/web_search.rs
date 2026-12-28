@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn sources_survive_the_round_trip() {
-        let mut answer = SearchAnswer { text: "12 °C".into(), sources: Vec::new() };
+        let mut answer = SearchAnswer { text: "12 °C".into(), ..Default::default() };
         answer.add_source("https://a.cl/x", "El\ntiempo");
         answer.add_source("https://a.cl/x", "repetida");
         answer.add_source("javascript:alert(1)", "mala");

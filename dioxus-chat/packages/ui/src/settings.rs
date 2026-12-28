@@ -16,6 +16,7 @@ use crate::sidecar::{check_cloud_health, check_sidecar_health, SidecarConnection
 pub enum SettingsTab {
     KyoConnection,
     AiModels,
+    Usage,
     General,
     About,
 }
@@ -1722,6 +1723,24 @@ pub fn SettingsModal(mut is_open: Signal<bool>) -> Element {
                         }
 
                         button {
+                            class: if *active_tab.read() == SettingsTab::Usage {
+                                "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 transition-all text-left"
+                            } else {
+                                "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 transition-all text-left cursor-pointer"
+                            },
+                            onclick: move |_| active_tab.set(SettingsTab::Usage),
+                            svg {
+                                class: "w-4 h-4 flex-none",
+                                view_box: "0 0 24 24",
+                                fill: "none",
+                                stroke: "currentColor",
+                                stroke_width: "2",
+                                path { d: "M3 3v18h18M8 17v-5M13 17V8M18 17v-8" }
+                            }
+                            span { "Consumo" }
+                        }
+
+                        button {
                             class: if *active_tab.read() == SettingsTab::General {
                                 "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 transition-all text-left"
                             } else {
@@ -2100,6 +2119,8 @@ pub fn SettingsModal(mut is_open: Signal<bool>) -> Element {
                             },
 
                             SettingsTab::AiModels => rsx! { crate::ai_providers::AiModelsPanel {} },
+
+                            SettingsTab::Usage => rsx! { crate::usage_view::UsagePanel {} },
 
                             SettingsTab::General => {
                                 let search_q = font_search.read().trim().to_lowercase();

@@ -120,7 +120,9 @@ impl Provider for ChatCompletions {
             let detail = http::error_message(&response).unwrap_or_else(|| "Gemini no pudo buscar".into());
             return Err(ProviderError::Other(detail));
         }
-        Ok(http::cited_answer(&response["steps"], "model_output", "text"))
+        let mut answer = http::cited_answer(&response["steps"], "model_output", "text");
+        answer.usage = search_usage(&response["usage"]);
+        Ok(answer)
     }
 
     async fn turn(
@@ -146,6 +148,20 @@ impl Provider for ChatCompletions {
     }
 }
 
+/// Uso en la API propia de Gemini, donde el razonamiento y lo leído al buscar van aparte.
+fn search_usage(usage: &Value) -> Usage {
+    let count = |v: &Value| v.as_u64().unwrap_or(0);
+    let cached = count(&usage["total_cached_tokens"]);
+    let counts = usage["grounding_tool_count"].as_array().into_iter().flatten();
+    Usage {
+        input_tokens: (count(&usage["total_input_tokens"]) + count(&usage["total_tool_use_tokens"])).saturating_sub(cached),
+        cached_input_tokens: cached,
+        output_tokens: count(&usage["total_output_tokens"]) + count(&usage["total_thought_tokens"]),
+        searches: counts.filter(|c| c["type"] == "google_search").map(|c| count(&c["count"])).sum(),
+        ..Default::default()
+    }
+}
+
 /// Respuesta a medio recibir.
 #[derive(Default)]
 struct Partial {
@@ -162,11 +178,18 @@ impl Partial {
     fn add(&mut self, chunk: &Value, on_chunk: &(dyn Fn(StreamChunk) + Send + Sync)) {
         if let Some(total) = chunk["usage"]["prompt_tokens"].as_u64() {
             let usage = &chunk["usage"];
-            let cached = usage["prompt_tokens_details"]["cached_tokens"].as_u64().unwrap_or(0);
+            let count = |v: &Value| v.as_u64().unwrap_or(0);
+            let details = &usage["prompt_tokens_details"];
+            let (cached, written) = (count(&details["cached_tokens"]), count(&details["cache_write_tokens"]));
+            // Por si el razonamiento solo se cuenta en el total.
+            let output = count(&usage["completion_tokens"]).max(count(&usage["total_tokens"]).saturating_sub(total));
             self.usage = Usage {
-                input_tokens: total.saturating_sub(cached),
+                input_tokens: total.saturating_sub(cached + written),
                 cached_input_tokens: cached,
-                output_tokens: usage["completion_tokens"].as_u64().unwrap_or(0),
+                cache_write_tokens: written,
+                output_tokens: output,
+                searches: 0,
+                reported_cost: usage["cost"].as_f64().filter(|c| *c >= 0.0),
             };
         }
         let choice = &chunk["choices"][0];

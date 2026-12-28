@@ -103,7 +103,28 @@ impl Provider for OpenAi {
         if response["status"] == "failed" {
             return Err(failure(&response));
         }
-        Ok(http::cited_answer(&response["output"], "message", "output_text"))
+        let mut answer = http::cited_answer(&response["output"], "message", "output_text");
+        answer.usage = usage(&response["usage"]);
+        // Abrir una página o buscar dentro de ella no se cobra como búsqueda.
+        let searched = |i: &&Value| {
+            i["type"] == "web_search_call" && i["action"]["type"].as_str().is_none_or(|t| t == "search")
+        };
+        answer.usage.searches = response["output"].as_array().into_iter().flatten().filter(searched).count() as u64;
+        Ok(answer)
+    }
+}
+
+/// `input_tokens` incluye lo leído de la caché y lo guardado en ella.
+fn usage(usage: &Value) -> Usage {
+    let count = |v: &Value| v.as_u64().unwrap_or(0);
+    let details = &usage["input_tokens_details"];
+    let (cached, written) = (count(&details["cached_tokens"]), count(&details["cache_write_tokens"]));
+    Usage {
+        input_tokens: count(&usage["input_tokens"]).saturating_sub(cached + written),
+        cached_input_tokens: cached,
+        cache_write_tokens: written,
+        output_tokens: count(&usage["output_tokens"]),
+        ..Default::default()
     }
 }
 
@@ -145,14 +166,7 @@ fn finish(mut response: Value, streamed: Vec<Value>) -> TurnReply {
         None if blocks.iter().any(|b| matches!(b, Block::ToolUse { .. })) => TurnStop::ToolUse,
         None => TurnStop::EndTurn,
     };
-    let usage = &response["usage"];
-    let count = |v: &Value| v.as_u64().unwrap_or(0);
-    let cached = count(&usage["input_tokens_details"]["cached_tokens"]);
-    let usage = Usage {
-        input_tokens: count(&usage["input_tokens"]).saturating_sub(cached),
-        cached_input_tokens: cached,
-        output_tokens: count(&usage["output_tokens"]),
-    };
+    let usage = usage(&response["usage"]);
     let native = NativeContent { provider: PROVIDER_ID.into(), content: replayable(output) };
     TurnReply { message: Message::assistant(blocks, Some(native)), stop, usage }
 }

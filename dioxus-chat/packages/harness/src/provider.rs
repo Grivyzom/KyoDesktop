@@ -30,18 +30,39 @@ pub enum TurnStop {
     Other(String),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Usage {
+    /// Entrada a precio normal: sin lo leído de la caché ni lo guardado en ella.
     pub input_tokens: u64,
     pub cached_input_tokens: u64,
+    pub cache_write_tokens: u64,
+    /// Incluye el razonamiento.
     pub output_tokens: u64,
+    /// Búsquedas en internet hechas por el proveedor.
+    pub searches: u64,
+    /// Coste en dólares, si lo da el propio servidor (OpenRouter).
+    pub reported_cost: Option<f64>,
+}
+
+impl Usage {
+    /// Toda la entrada, venga o no de la caché.
+    pub fn prompt_tokens(&self) -> u64 {
+        self.input_tokens + self.cached_input_tokens + self.cache_write_tokens
+    }
 }
 
 impl std::ops::AddAssign for Usage {
     fn add_assign(&mut self, o: Self) {
         self.input_tokens += o.input_tokens;
         self.cached_input_tokens += o.cached_input_tokens;
+        self.cache_write_tokens += o.cache_write_tokens;
         self.output_tokens += o.output_tokens;
+        self.searches += o.searches;
+        self.reported_cost = match (self.reported_cost, o.reported_cost) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
+        };
     }
 }
 
@@ -68,10 +89,11 @@ pub struct Source {
     pub title: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SearchAnswer {
     pub text: String,
     pub sources: Vec<Source>,
+    pub usage: Usage,
 }
 
 impl SearchAnswer {

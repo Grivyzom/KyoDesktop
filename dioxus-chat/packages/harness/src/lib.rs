@@ -3,6 +3,7 @@
 //! - [`agent`]: bucle modelo → herramientas → modelo, con cancelación.
 //! - [`provider`]: contrato con el modelo; [`claude`], [`openai`] y [`chat_completions`] (Gemini, NEAR AI y compatibles) lo implementan.
 //! - [`accounts`]: qué proveedores hay y cómo conectarse a ellos con una API key.
+//! - [`usage`]: tokens y coste de cada petición.
 //! - [`tools`]: contrato de herramienta, registro y herramientas locales; [`mcp`] añade las remotas.
 //! - [`credentials`]: datos de acceso que el usuario da a la app sin que los vea el modelo.
 //! - [`permission`]: qué se ejecuta solo y qué necesita el visto bueno del usuario.
@@ -23,6 +24,7 @@ pub mod provider;
 mod review;
 pub mod session;
 pub mod tools;
+pub mod usage;
 pub mod workspace;
 
 pub use accounts::{ProviderAccount, ProviderKind};

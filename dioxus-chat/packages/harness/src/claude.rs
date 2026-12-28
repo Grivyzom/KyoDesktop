@@ -135,6 +135,7 @@ impl Provider for Claude {
                 .system(SEARCH_SYSTEM)
                 .add_tool(BetaWebSearchTool20250305::new().max_uses(5));
             let reply = self.client.beta().messages().create(params).await.map_err(call_error)?;
+            answer.usage += usage(&json!(reply.usage));
             let content = json!(reply.content);
             add_cited(&mut answer, &content);
             if reply.stop_reason != Some(BetaStopReason::PauseTurn) {
@@ -180,11 +181,7 @@ fn from_wire(reply: BetaMessage) -> TurnReply {
         Some(other) => TurnStop::Other(other.as_str().to_string()),
         None => TurnStop::Other("sin motivo de parada".into()),
     };
-    let usage = Usage {
-        input_tokens: count(json!(reply.usage.input_tokens)) + count(json!(reply.usage.cache_creation_input_tokens)),
-        cached_input_tokens: count(json!(reply.usage.cache_read_input_tokens)),
-        output_tokens: count(json!(reply.usage.output_tokens)),
-    };
+    let usage = usage(&json!(reply.usage));
     let content = match json!(reply.content) {
         Value::Array(blocks) => clean(blocks),
         _ => Vec::new(),
@@ -205,8 +202,16 @@ fn from_wire(reply: BetaMessage) -> TurnReply {
     TurnReply { message: Message::assistant(blocks, Some(native)), stop, usage }
 }
 
-fn count(v: Value) -> u64 {
-    v.as_u64().unwrap_or(0)
+fn usage(usage: &Value) -> Usage {
+    let count = |v: &Value| v.as_u64().unwrap_or(0);
+    Usage {
+        input_tokens: count(&usage["input_tokens"]),
+        cached_input_tokens: count(&usage["cache_read_input_tokens"]),
+        cache_write_tokens: count(&usage["cache_creation_input_tokens"]),
+        output_tokens: count(&usage["output_tokens"]),
+        searches: count(&usage["server_tool_use"]["web_search_requests"]),
+        reported_cost: None,
+    }
 }
 
 /// Quita lo que la API no acepta de vuelta: textos vacíos y, si otro modelo tomó el relevo, el
