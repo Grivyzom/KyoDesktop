@@ -63,6 +63,12 @@ impl ChatAgent {
         self.credentials.set(None);
     }
 
+    /// Olvida lo hablado: el siguiente mensaje parte de lo que se vea en el chat.
+    pub fn forget(mut self) {
+        self.dismiss();
+        self.live.set(None);
+    }
+
     /// Responde al último mensaje de `history`. Soltar el futuro (botón Detener) detiene al agente y
     /// los comandos que tenga en marcha.
     pub async fn reply(

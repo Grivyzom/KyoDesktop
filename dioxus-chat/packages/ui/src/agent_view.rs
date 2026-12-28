@@ -4,6 +4,7 @@
 
 use crate::ai_providers::{account, agent_choice, describe_provider, ModelChoice, ModelPicker, ModelSlot};
 use crate::credential_card::CredentialCard;
+use crate::message_actions::{before_draft, focus_end, CopyButton, UserMessage};
 use crate::permission_mode::{ModeBar, ModeControl, ModeSlot};
 use async_trait::async_trait;
 use dioxus::core::spawn_forever;
@@ -23,7 +24,8 @@ use tokio::sync::{mpsc, oneshot};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Item {
-    User(String),
+    /// `at`: su posición en la sesión guardada; `None` si no llegó a enviarse.
+    User { text: String, at: Option<usize> },
     Assistant(String),
     Progress(String),
     Tool { id: String, name: String, summary: String, input: String, output: Option<String>, is_error: bool },
@@ -93,6 +95,8 @@ pub struct AgentState {
     mode: ModeControl,
     use_kyo_tools: Signal<bool>,
     items: Signal<Vec<Item>>,
+    /// Lo que hay escrito en el cuadro de texto.
+    draft: Signal<String>,
     /// El último elemento de texto todavía está recibiendo contenido.
     streaming: Signal<bool>,
     running: Signal<bool>,
@@ -114,6 +118,7 @@ impl AgentState {
             mode: ModeControl::new(ModeSlot::Agent),
             use_kyo_tools: Signal::new(false),
             items: Signal::new(Vec::new()),
+            draft: Signal::new(String::new()),
             streaming: Signal::new(false),
             running: Signal::new(false),
             pending: Signal::new(None),
@@ -202,13 +207,67 @@ impl AgentState {
         self.credentials.set(None);
     }
 
+    /// Detiene al agente, si trabaja, y espera a que suelte la sesión.
+    async fn halt(self) {
+        if *self.running.peek() {
+            self.stop();
+        }
+        while *self.running.peek() {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+    }
+
+    /// Quita un mensaje del usuario y todo lo posterior, también de la sesión guardada. Devuelve su texto.
+    fn rewind(mut self, index: usize) -> Option<String> {
+        let (text, at) = cut_point(&self.items.peek(), index)?;
+        let path = self.resume.peek().clone();
+        if let (Some(path), Some(at)) = (path, at) {
+            // El siguiente mensaje reanuda la sesión desde el disco.
+            self.live.set(None);
+            if let Err(e) = Session::load(&path).and_then(|mut s| s.truncate(at)) {
+                self.note(e, true);
+                return None;
+            }
+            if at == 0 {
+                self.resume.set(None);
+            }
+        }
+        self.items.write().truncate(index);
+        // La barra lateral relee las sesiones cuando cambia.
+        self.running.set(false);
+        Some(text)
+    }
+
+    fn undo(mut self, index: usize) {
+        spawn_forever(async move {
+            self.halt().await;
+            let Some(text) = self.rewind(index) else { return };
+            if self.items.peek().is_empty() {
+                // Vuelve a ser una sesión nueva: se puede elegir modelo.
+                self.reset();
+            }
+            let restored = before_draft(text, &self.draft.peek());
+            self.draft.set(restored);
+            focus_end(".ch-composer .ch-input");
+        });
+    }
+
+    fn edit(self, index: usize, text: String) {
+        spawn_forever(async move {
+            self.halt().await;
+            if self.rewind(index).is_some() {
+                self.send(text);
+            }
+        });
+    }
+
     fn send(mut self, prompt: String) {
         let Some(folder) = self.folder.peek().clone() else { return };
         if *self.running.peek() || prompt.trim().is_empty() {
             return;
         }
         self.running.set(true);
-        self.items.write().push(Item::User(prompt.clone()));
+        self.items.write().push(Item::User { text: prompt.clone(), at: None });
         let cancel = CancellationToken::new();
         self.cancel.set(cancel.clone());
         let existing = self.live.write().take();
@@ -239,6 +298,10 @@ impl AgentState {
                     return;
                 }
             };
+            let position = agent.session().messages().len();
+            if let Some(Item::User { at, .. }) = self.items.write().last_mut() {
+                *at = Some(position);
+            }
             let sink = events.clone();
             // El agente corre fuera del hilo de la interfaz.
             let mut work = tokio::spawn(async move {
@@ -425,6 +488,17 @@ fn sessions_for(folder: &std::path::Path) -> Vec<SessionSummary> {
     Session::list(&dir).into_iter().filter(|s| s.workspace == root).take(5).collect()
 }
 
+/// Texto del mensaje del usuario en `index` y desde dónde cortar la sesión guardada para quitarlo.
+fn cut_point(items: &[Item], index: usize) -> Option<(String, Option<usize>)> {
+    let Some(Item::User { text, .. }) = items.get(index) else { return None };
+    // Si no llegó a enviarse, el corte es el primer mensaje posterior que sí.
+    let at = items[index..].iter().find_map(|i| match i {
+        Item::User { at, .. } => *at,
+        _ => None,
+    });
+    Some((text.clone(), at))
+}
+
 fn finish_tool(items: &mut [Item], tool_id: &str, text: String, failed: bool) {
     let found = items.iter_mut().rev().find_map(|i| match i {
         Item::Tool { id, output, is_error, .. } if id == tool_id => Some((output, is_error)),
@@ -446,10 +520,12 @@ fn items_from(session: &Session) -> Vec<Item> {
         labels.add(tool);
     }
     let mut items = Vec::new();
-    for message in session.messages() {
+    for (at, message) in session.messages().iter().enumerate() {
         for block in &message.blocks {
             match block {
-                Block::Text { text } if message.role == MsgRole::User => items.push(Item::User(text.clone())),
+                Block::Text { text } if message.role == MsgRole::User => {
+                    items.push(Item::User { text: text.clone(), at: Some(at) })
+                },
                 Block::Text { text } => items.push(Item::Assistant(text.clone())),
                 Block::ToolUse { id, name, input } => items.push(Item::Tool {
                     id: id.clone(),
@@ -509,11 +585,13 @@ fn scroll_to_end() {
 #[component]
 pub fn AgentView() -> Element {
     let state = use_context::<AgentState>();
-    let mut input = use_signal(String::new);
+    let mut input = state.draft;
     let mut use_kyo_tools = state.use_kyo_tools;
     let folder = state.folder.read().clone();
     let running = *state.running.read();
-    let started = !state.items.read().is_empty();
+    let items = state.items.read();
+    let started = !items.is_empty();
+    let last_user = items.iter().rposition(|i| matches!(i, Item::User { .. }));
     let usage = *state.usage.read();
     let recent = use_memo(move || {
         // Se recalcula al cambiar de carpeta o al vaciar la conversación.
@@ -620,8 +698,26 @@ pub fn AgentView() -> Element {
                     }
                 } else {
                     div { class: "ch-column ch-thread",
-                        for (i, item) in state.items.read().iter().enumerate() {
-                            ItemView { key: "{i}", item: item.clone() }
+                        for (i, item) in items.iter().enumerate() {
+                            if let Item::User { text, .. } = item {
+                                UserMessage {
+                                    key: "{i}",
+                                    text: text.clone(),
+                                    is_last: last_user == Some(i),
+                                    on_undo: move |_| state.undo(i),
+                                    on_edit: move |text| state.edit(i, text),
+                                }
+                            } else {
+                                ItemView {
+                                    key: "{i}",
+                                    item: item.clone(),
+                                    // Lo que el agente va contando entre herramientas no lleva botón.
+                                    can_copy: match items.get(i + 1) {
+                                        None => !running,
+                                        next => matches!(next, Some(Item::User { .. } | Item::Note { .. })),
+                                    },
+                                }
+                            }
                         }
                         if running && !*state.streaming.read() && !state.needs_approval() {
                             div { class: "ch-thinking",
@@ -676,14 +772,20 @@ pub fn AgentView() -> Element {
 }
 
 #[component]
-fn ItemView(item: Item) -> Element {
+fn ItemView(item: Item, can_copy: bool) -> Element {
     match item {
-        Item::User(text) => rsx! {
-            div { class: "ch-user", div { class: "ch-user-bubble", "{text}" } }
-        },
+        // Lo pinta `UserMessage`.
+        Item::User { .. } => rsx! {},
         Item::Assistant(text) => {
             let html = crate::markdown::markdown_to_safe_html(&text);
-            rsx! { div { class: "ch-assistant-body kyo-prose", dangerous_inner_html: "{html}" } }
+            rsx! {
+                div { class: "ch-assistant",
+                    div { class: "ch-assistant-body kyo-prose", dangerous_inner_html: "{html}" }
+                    if can_copy {
+                        div { class: "ch-acts", CopyButton { text } }
+                    }
+                }
+            }
         }
         Item::Progress(text) => rsx! { p { class: "ag-progress", "{text}" } },
         Item::Note { text, is_error } => rsx! {
@@ -752,5 +854,21 @@ pub(crate) fn ApprovalCard(request: ApprovalRequest, on_decide: EventHandler<Dec
                 button { class: "dk-btn dk-btn-danger dk-btn-sm", onclick: move |_| on_decide.call(Decision::Deny), "Rechazar" }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cut_skips_messages_that_were_never_sent() {
+        let user = |text: &str, at| Item::User { text: text.into(), at };
+        let items = [user("a", Some(0)), Item::Assistant("b".into()), user("sin red", None), user("c", Some(2))];
+        assert_eq!(cut_point(&items, 0), Some(("a".into(), Some(0))));
+        assert_eq!(cut_point(&items, 1), None);
+        assert_eq!(cut_point(&items, 2), Some(("sin red".into(), Some(2))));
+        assert_eq!(cut_point(&items[..3], 2), Some(("sin red".into(), None)));
+        assert_eq!(cut_point(&items, 9), None);
     }
 }

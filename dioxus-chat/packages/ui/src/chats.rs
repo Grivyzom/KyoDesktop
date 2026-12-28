@@ -262,6 +262,27 @@ impl Chats {
         self.store(&saved);
     }
 
+    /// Quita un mensaje del usuario y todo lo posterior. Devuelve su texto.
+    pub fn rewind(mut self, mut chat: OpenChat, id: &str) -> Option<String> {
+        let auto_title = *chat.title.peek() == title_from(&chat.messages.peek());
+        let text = cut_from(&mut chat.messages.write(), id)?;
+        chat.agent.forget();
+        if auto_title {
+            chat.title.set(String::new());
+        }
+        if !chat.messages.peek().is_empty() {
+            self.save(chat);
+            return Some(text);
+        }
+        let removed = path(chat.id).and_then(|p| match std::fs::remove_file(p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        });
+        self.problem.set(removed.err().map(|e| format!("No se pudo quitar el mensaje guardado: {e}")));
+        self.list.write().retain(|m| m.id != chat.id);
+        Some(text)
+    }
+
     fn store(mut self, saved: &Saved) {
         let result = path(saved.id).and_then(|path| {
             let json = serde_json::to_string(saved).map_err(|e| e.to_string())?;
@@ -374,6 +395,11 @@ fn sort(list: &mut [ChatMeta]) {
     list.sort_by_key(|m| std::cmp::Reverse((m.updated_at, m.id)));
 }
 
+fn cut_from(messages: &mut Vec<Message>, id: &str) -> Option<String> {
+    let at = messages.iter().position(|m| m.id == id && m.role == Role::User)?;
+    messages.drain(at..).next().map(|m| m.content)
+}
+
 fn title_from(messages: &[Message]) -> String {
     let first = messages.iter().find(|m| m.role == Role::User).map(|m| shorten(&m.content));
     first.filter(|t| !t.is_empty()).unwrap_or_else(|| "Conversación".into())
@@ -470,6 +496,21 @@ mod tests {
         let long = title_from(&[Message::user("palabra ".repeat(20))]);
         assert!(long.ends_with("palabra…") && long.chars().count() <= 61, "{long}");
         assert!(shorten(&"ñ".repeat(100)).ends_with("ñ…"));
+    }
+
+    #[test]
+    fn cutting_keeps_only_what_came_before() {
+        let mut messages: Vec<Message> = vec![
+            Message::user("uno"),
+            Message::new(Role::Assistant, "respuesta", MessageStatus::Sent),
+            Message::user("dos"),
+            Message::new(Role::Assistant, "otra", MessageStatus::Sent),
+        ];
+        let (reply, second) = (messages[1].id.clone(), messages[2].id.clone());
+        assert_eq!(cut_from(&mut messages, &reply), None);
+        assert_eq!(cut_from(&mut messages, &second).as_deref(), Some("dos"));
+        assert_eq!(messages.len(), 2);
+        assert_eq!(cut_from(&mut messages, &second), None);
     }
 
     #[test]

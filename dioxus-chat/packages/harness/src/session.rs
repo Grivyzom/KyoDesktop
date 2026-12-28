@@ -139,6 +139,24 @@ impl Session {
         Ok(())
     }
 
+    /// Deja solo los primeros `len` mensajes, también en disco. Una sesión vacía no conserva archivo.
+    pub fn truncate(&mut self, len: usize) -> Result<(), String> {
+        if len >= self.messages.len() {
+            return Ok(());
+        }
+        let removed = self.messages.split_off(len);
+        let saved = match &self.path {
+            Some(path) if self.messages.is_empty() => {
+                std::fs::remove_file(path).map_err(|e| format!("No se pudo borrar la sesión: {e}"))
+            }
+            _ => self.rewrite(),
+        };
+        if saved.is_err() {
+            self.messages.extend(removed);
+        }
+        saved
+    }
+
     fn rewrite(&self) -> Result<(), String> {
         let Some(path) = &self.path else { return Ok(()) };
         let mut out = line(&self.header)?;
@@ -148,7 +166,7 @@ impl Session {
         let tmp = path.with_extension("tmp");
         std::fs::write(&tmp, out)
             .and_then(|_| std::fs::rename(&tmp, path))
-            .map_err(|e| format!("No se pudo reparar la sesión: {e}"))
+            .map_err(|e| format!("No se pudo reescribir la sesión: {e}"))
     }
 
     /// Sesiones guardadas, de la más reciente a la más antigua.
@@ -187,6 +205,25 @@ mod tests {
     use super::*;
     use crate::workspace::tests::TempDir;
     use serde_json::json;
+
+    #[test]
+    fn truncating_also_changes_the_file() {
+        let dir = TempDir::new();
+        let mut s = Session::create(&dir.0, "C:/x", ProviderKind::OpenAi, "m", "sistema".into());
+        for text in ["uno", "dos", "tres"] {
+            s.push(Message::user(text)).unwrap();
+        }
+        let path = s.path().unwrap().to_path_buf();
+        s.truncate(9).unwrap();
+        s.truncate(1).unwrap();
+        s.push(Message::user("otro")).unwrap();
+        let texts: Vec<String> = Session::load(&path).unwrap().messages().iter().map(Message::text).collect();
+        assert_eq!(texts, ["uno", "otro"]);
+        s.truncate(0).unwrap();
+        assert!(!path.exists());
+        s.push(Message::user("de nuevo")).unwrap();
+        assert_eq!(Session::load(&path).unwrap().messages().len(), 1);
+    }
 
     #[test]
     fn repairs_an_interrupted_session() {

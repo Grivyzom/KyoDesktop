@@ -19,6 +19,7 @@ pub mod chats;
 pub use chats::{use_chats, ChatLink, Chats};
 
 mod credential_card;
+mod message_actions;
 pub mod agent_view;
 pub use agent_view::{AgentState, AgentView};
 

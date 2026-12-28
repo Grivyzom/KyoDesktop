@@ -5598,6 +5598,45 @@ body.light,
 .ch-error-detail { font-size: 12px; line-height: 1.5; color: var(--kyo-danger-fg); overflow-wrap: anywhere; }
 .ch-error-body .dk-btn { margin-top: 4px; }
 
+/* Acciones de cada mensaje: solo al pasar el cursor por encima o al llegar con el teclado. */
+.ch-acts { display: flex; align-items: center; gap: 2px; min-height: 26px; opacity: 0; transition: opacity 0.15s ease; }
+.ch-acts .ch-time { margin: 0 6px; }
+.ch-user:hover .ch-acts, .ch-assistant:hover .ch-acts, .ch-acts:has(:focus-visible) { opacity: 1; }
+@media (hover: none) { .ch-acts { opacity: 1; } }
+.ch-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: var(--kyo-fg-tertiary);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+.ch-act svg { width: 14px; height: 14px; }
+.ch-act:hover { background-color: var(--sb-item-hover-bg); color: var(--kyo-fg-primary); }
+.ch-act:active { transform: scale(0.9); }
+.ch-act:focus-visible { outline: 2px solid var(--sb-focus-ring); outline-offset: 1px; }
+.ch-act.is-done { color: var(--kyo-accent); }
+.ch-act.is-error, .ch-act.is-error + .ch-act-status { color: var(--kyo-danger-fg); }
+.ch-act-status { font-size: 11px; color: var(--kyo-fg-tertiary); }
+.ch-act-status:not(:empty) { margin: 0 4px 0 2px; }
+.ch-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  border-radius: 16px;
+  background-color: var(--kyo-card-bg);
+  border: 1px solid var(--kyo-accent-border);
+  box-shadow: 0 0 0 3px var(--kyo-accent-soft);
+}
+.ch-edit .ch-input { flex: none; width: 100%; max-height: 320px; }
+.ch-edit-foot { display: flex; align-items: center; gap: 8px; }
+.ch-edit-foot .ch-time { flex: 1; min-width: 0; padding-left: 8px; line-height: 1.4; }
+
 /* Composer */
 .ch-dock { flex: none; padding: 0 24px 16px; }
 .ch-dock .ch-column { display: flex; flex-direction: column; gap: 8px; }

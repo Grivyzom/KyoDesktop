@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
+use crate::message_actions::{before_draft, focus_end, use_clock, CopyButton, SentAt, UserMessage};
 use crate::chats::{use_chats, ChatLink, OpenChat};
 use crate::voice::{start_transcription, stop_transcription, AudioWaveBars, VoiceState};
 use crate::music::{trigger_music_action, use_music_context};
@@ -149,13 +150,6 @@ impl Message {
             MessageStatus::Sent,
         )
     }
-
-    /// Hora local; con la fecha si no es de hoy.
-    pub fn formatted_time(&self) -> String {
-        let Some(time) = crate::chats::local_time(self.timestamp) else { return String::new() };
-        let today = time.date_naive() == chrono::Local::now().date_naive();
-        time.format(if today { "%H:%M" } else { "%d/%m/%Y %H:%M" }).to_string()
-    }
 }
 
 /// Thread-safe generator for unique message IDs.
@@ -167,7 +161,7 @@ fn generate_unique_id() -> String {
 }
 
 /// Returns the current Unix timestamp in seconds.
-fn current_timestamp_secs() -> u64 {
+pub(crate) fn current_timestamp_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -206,6 +200,7 @@ pub fn ChatContainer() -> Element {
 fn ChatPane(chat: OpenChat) -> Element {
     let chats = use_chats();
     let mut music_ctx = use_music_context();
+    use_clock();
     let OpenChat { mut messages, mut is_generating, draft: mut input_text, task: mut generation_task, agent, .. } = chat;
 
     use_effect(move || {
@@ -249,9 +244,6 @@ fn ChatPane(chat: OpenChat) -> Element {
         if trimmed.is_empty() || *is_generating.read() {
             return;
         }
-
-        // Reset input field
-        input_text.set(String::new());
 
         // Append user message
         messages.write().push(Message::user(&trimmed));
@@ -379,6 +371,26 @@ fn ChatPane(chat: OpenChat) -> Element {
         generation_task.set(Some(task));
     };
 
+    // Retira un mensaje enviado; si aún se está respondiendo, detiene antes la respuesta.
+    let mut take_back = move |id: String| {
+        if *is_generating.peek() {
+            stop_generation();
+        }
+        chats.rewind(chat, &id)
+    };
+    let on_undo = move |id: String| {
+        if let Some(text) = take_back(id) {
+            let restored = before_draft(text, &input_text.peek());
+            input_text.set(restored);
+            focus_end(".ch-composer .ch-input");
+        }
+    };
+    let on_edit = move |(id, text): (String, String)| {
+        if take_back(id).is_some() {
+            send_prompt(text);
+        }
+    };
+
     // Retry callback for failed messages
     let on_retry = move |failed_msg_id: String| {
         // Find failed message and its preceding user message
@@ -463,6 +475,8 @@ fn ChatPane(chat: OpenChat) -> Element {
                 messages,
                 link: chat.link,
                 on_retry,
+                on_undo,
+                on_edit,
             }
 
             crate::chat_agent::ChatPrompts { agent }
@@ -479,7 +493,10 @@ fn ChatPane(chat: OpenChat) -> Element {
                 input_text,
                 is_generating,
                 on_send: move |_| {
-                    let text = input_text.read().clone();
+                    if *is_generating.peek() {
+                        return;
+                    }
+                    let text = std::mem::take(&mut *input_text.write());
                     send_prompt(text);
                 },
                 on_stop: move |_| {
@@ -525,8 +542,12 @@ pub fn MessageList(
     messages: Signal<Vec<Message>>,
     link: Signal<ChatLink>,
     on_retry: EventHandler<String>,
+    on_undo: EventHandler<String>,
+    /// Identificador del mensaje y su texto nuevo.
+    on_edit: EventHandler<(String, String)>,
 ) -> Element {
     let msgs = messages.read();
+    let last_user = msgs.iter().rposition(|m| m.role == Role::User);
 
     rsx! {
         main {
@@ -542,11 +563,14 @@ pub fn MessageList(
             } else {
                 div {
                     class: "ch-column ch-thread",
-                    for message in msgs.iter() {
+                    for (i, message) in msgs.iter().enumerate() {
                         MessageBubble {
                             key: "{message.id}",
                             message: message.clone(),
-                            on_retry: move |id| on_retry.call(id),
+                            is_last: last_user == Some(i),
+                            on_retry,
+                            on_undo,
+                            on_edit,
                         }
                     }
                 }
@@ -566,7 +590,11 @@ pub fn MessageList(
 #[component]
 pub fn MessageBubble(
     message: Message,
+    /// Es el último mensaje del usuario.
+    is_last: bool,
     on_retry: EventHandler<String>,
+    on_undo: EventHandler<String>,
+    on_edit: EventHandler<(String, String)>,
 ) -> Element {
     match &message.role {
         Role::System(source) => rsx! {
@@ -588,10 +616,18 @@ pub fn MessageBubble(
         },
 
         Role::User => rsx! {
-            div {
-                class: "ch-user",
-                div { class: "ch-user-bubble", "{message.content}" }
-                span { class: "ch-time", "{message.formatted_time()}" }
+            UserMessage {
+                text: message.content.clone(),
+                sent_at: message.timestamp,
+                is_last,
+                on_undo: {
+                    let id = message.id.clone();
+                    move |_| on_undo.call(id.clone())
+                },
+                on_edit: {
+                    let id = message.id.clone();
+                    move |text| on_edit.call((id.clone(), text))
+                },
             }
         },
 
@@ -656,7 +692,12 @@ pub fn MessageBubble(
                     }
                 }
 
-                span { class: "ch-time", "{message.formatted_time()}" }
+                div { class: "ch-acts",
+                    if !message.content.is_empty() && message.status != MessageStatus::Streaming {
+                        CopyButton { text: message.content.clone() }
+                    }
+                    SentAt { at: message.timestamp }
+                }
             }
         }
     }
